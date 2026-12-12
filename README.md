@@ -2,6 +2,8 @@
 
 A standalone, drop-in **Lyrion Music Server (LMS 8.x / 9.x)** 3rd-party web skin plugin styled after the 24th-century **Star Trek: The Next Generation LCARS 47** (*Library Computer Access / Retrieval System*) mainframe terminal.
 
+![LCARS 47 Skin (TNG) Bridge Deck running live on Lyrion Music Server](docs/screenshot-bridge-deck.jpg)
+
 Once installed on LMS, open **`http://<lms-host>:9000/lcars/`** from any desktop, tablet, or mobile browser on your LAN — or choose **LCARS 47 (TNG)** in **LMS Server Settings → Interface → Web Interface** as your default skin without disrupting LMS's stock `Default`, `Classic`, or `Material` skins.
 
 ---
