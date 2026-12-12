@@ -1,0 +1,360 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Square,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { LcarsArtwork, LcarsSeekBar } from '@/components/lcars';
+import { useLms } from '@/state';
+
+export interface LcarsTransportDeckProps {
+  onScrubStateChange?: (isScrubbing: boolean) => void;
+}
+
+export const LcarsTransportDeck: React.FC<LcarsTransportDeckProps> = ({
+  onScrubStateChange,
+}) => {
+  const {
+    status,
+    elapsedTime,
+    activePlayer,
+    activeGroup,
+    preferences,
+    playbackControl,
+    seek,
+    setVolume,
+    setMute,
+    setGroupMasterVolume,
+    setGroupMute,
+    cycleShuffle,
+    cycleRepeat,
+    triggerChirp,
+  } = useLms();
+
+  const isSyncedGroup = Boolean(activeGroup?.isGroup);
+  const currentTrack = status?.currentTrack ?? null;
+  const mode = status?.mode ?? activePlayer?.mode ?? 'stop';
+  const duration = status?.duration ?? currentTrack?.duration ?? 0;
+
+  const liveVolume = isSyncedGroup
+    ? activeGroup?.averageVolume ?? 0
+    : status?.volume ?? activePlayer?.volume ?? 0;
+  const isMuted = isSyncedGroup
+    ? Boolean(activeGroup?.allMuted)
+    : Boolean(status?.muted ?? activePlayer?.muted);
+
+  const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
+  const groupBaseVolumesRef = useRef<Record<string, number> | null>(null);
+  const volumeThrottleRef = useRef<number>(0);
+
+  // Clear local drag preview if active player switches
+  useEffect(() => {
+    setDraggingVolume(null);
+    groupBaseVolumesRef.current = null;
+  }, [activePlayer?.id, activeGroup?.id]);
+
+  const displayedVolume = draggingVolume ?? liveVolume;
+  const canControl = Boolean(activePlayer);
+  const shuffleMode = status?.shuffle ?? 0;
+  const repeatMode = status?.repeat ?? 0;
+
+  const captureBaseVolumes = () => {
+    if (isSyncedGroup && activeGroup && !groupBaseVolumesRef.current) {
+      const snapshot: Record<string, number> = {};
+      for (const member of activeGroup.members) {
+        snapshot[member.id] = member.volume;
+      }
+      groupBaseVolumesRef.current = snapshot;
+    }
+  };
+
+  const commitVolume = (val: number, force = false) => {
+    const now = Date.now();
+    if (!force && now - volumeThrottleRef.current < 85) {
+      return;
+    }
+    volumeThrottleRef.current = now;
+    if (isSyncedGroup && activeGroup) {
+      captureBaseVolumes();
+      if (groupBaseVolumesRef.current) {
+        void setGroupMasterVolume(groupBaseVolumesRef.current, val);
+      }
+    } else {
+      void setVolume(val);
+    }
+  };
+
+  const handleVolumeInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = Number(e.target.value);
+    setDraggingVolume(val);
+    commitVolume(val, false);
+  };
+
+  const handleVolumeRelease = (val: number) => {
+    commitVolume(val, true);
+    setDraggingVolume(null);
+    groupBaseVolumesRef.current = null;
+  };
+
+  const handleToggleMute = () => {
+    triggerChirp('tap');
+    if (isSyncedGroup && activeGroup) {
+      void setGroupMute(
+        activeGroup.members.map((m) => m.id),
+        !isMuted,
+      );
+    } else {
+      void setMute('toggle');
+    }
+  };
+
+  const badgeText = currentTrack?.telemetry.isHiRes
+    ? 'HI-RES'
+    : currentTrack?.telemetry.isLossless
+      ? currentTrack.telemetry.codec
+      : currentTrack?.telemetry.isLiveStream
+        ? 'LIVE'
+        : currentTrack?.telemetry.codec !== '---'
+          ? currentTrack?.telemetry.codec
+          : undefined;
+
+  const shuffleLabel =
+    shuffleMode === 1 ? 'SHF:TRK' : shuffleMode === 2 ? 'SHF:ALB' : 'SHF';
+  const repeatLabel =
+    repeatMode === 1 ? 'RPT:1' : repeatMode === 2 ? 'RPT:ALL' : 'RPT';
+
+  return (
+    <footer
+      aria-label="LCARS Master Transport Deck"
+      className="w-full min-w-0 rounded-xl border border-[var(--lcars-border)] bg-[#04060b] px-2 py-1.5 sm:px-3 sm:py-2"
+    >
+      <div className="flex flex-col gap-1.5 lg:grid lg:grid-cols-[minmax(210px,1.15fr)_minmax(310px,1.7fr)_minmax(200px,1fr)] lg:items-center lg:gap-4">
+        {/* Left: Compact Artwork + Track Info */}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="h-10 w-10 shrink-0 sm:h-12 sm:w-12">
+            <LcarsArtwork
+              src={currentTrack?.artworkUrl}
+              alt={currentTrack ? `${currentTrack.title} cover` : 'LCARS standby crest'}
+              className="h-full w-full"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <p className="lcars-display truncate text-sm font-bold uppercase tracking-[0.05em] text-[var(--lcars-text)] sm:text-base">
+                {currentTrack?.title ?? 'NO AUDIO SIGNAL'}
+              </p>
+              {badgeText && (
+                <span
+                  className={`shrink-0 ${
+                    currentTrack?.telemetry.isHiRes
+                      ? 'lcars-badge lcars-badge-gold'
+                      : 'lcars-badge lcars-badge-cyan'
+                  }`}
+                >
+                  {badgeText}
+                </span>
+              )}
+            </div>
+            <p className="truncate text-xs text-[var(--lcars-peach)]">
+              {currentTrack
+                ? `${currentTrack.artist}${currentTrack.album ? ` · ${currentTrack.album}` : ''}`
+                : activePlayer
+                  ? `${activePlayer.name} · STANDBY`
+                  : 'SELECT DECK TO ENGAGE'}
+            </p>
+          </div>
+        </div>
+
+        {/* Center: Transport Capsules + Seek Bar */}
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <button
+              type="button"
+              disabled={!canControl}
+              aria-label={`Cycle shuffle mode (current: ${shuffleLabel})`}
+              aria-pressed={shuffleMode !== 0}
+              onClick={() => {
+                triggerChirp('tap');
+                void cycleShuffle();
+              }}
+              className={`lcars-pill inline-flex min-h-[32px] items-center gap-1 px-2.5 text-[11px] font-bold tracking-[0.06em] ${
+                shuffleMode !== 0 ? 'lcars-pill-lavender' : 'lcars-pill-outline'
+              }`}
+            >
+              <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{shuffleLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!canControl}
+              aria-label="Previous track"
+              onClick={() => {
+                triggerChirp('tap');
+                void playbackControl('prev');
+              }}
+              className="lcars-pill lcars-pill-peach inline-flex min-h-[34px] min-w-[38px] items-center justify-center px-3"
+            >
+              <SkipBack className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              disabled={!canControl}
+              aria-label={mode === 'play' ? 'Pause playback' : 'Play'}
+              onClick={() => {
+                triggerChirp(mode === 'play' ? 'tap' : 'engage');
+                void playbackControl('toggle');
+              }}
+              className={`lcars-pill inline-flex min-h-[36px] items-center justify-center gap-1.5 px-5 text-xs font-bold tracking-[0.1em] ${
+                mode === 'play' ? 'lcars-pill-cyan' : 'lcars-pill-gold'
+              }`}
+            >
+              {mode === 'play' ? (
+                <>
+                  <Pause className="h-4 w-4" aria-hidden="true" />
+                  <span>PAUSE</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                  <span>ENGAGE</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={!canControl}
+              aria-label="Stop playback"
+              onClick={() => {
+                triggerChirp('tap');
+                void playbackControl('stop');
+              }}
+              className="lcars-pill lcars-pill-outline inline-flex min-h-[34px] min-w-[36px] items-center justify-center px-2.5"
+            >
+              <Square className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              disabled={!canControl}
+              aria-label="Next track"
+              onClick={() => {
+                triggerChirp('tap');
+                void playbackControl('next');
+              }}
+              className="lcars-pill lcars-pill-peach inline-flex min-h-[34px] min-w-[38px] items-center justify-center px-3"
+            >
+              <SkipForward className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              disabled={!canControl}
+              aria-label={`Cycle repeat mode (current: ${repeatLabel})`}
+              aria-pressed={repeatMode !== 0}
+              onClick={() => {
+                triggerChirp('tap');
+                void cycleRepeat();
+              }}
+              className={`lcars-pill inline-flex min-h-[32px] items-center gap-1 px-2.5 text-[11px] font-bold tracking-[0.06em] ${
+                repeatMode !== 0 ? 'lcars-pill-blue' : 'lcars-pill-outline'
+              }`}
+            >
+              {repeatMode === 1 ? (
+                <Repeat1 className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">{repeatLabel}</span>
+            </button>
+          </div>
+
+          <LcarsSeekBar
+            elapsedTime={elapsedTime}
+            duration={duration}
+            disabled={!canControl || duration <= 0}
+            theme={preferences.theme}
+            onSeekCommit={(sec) => {
+              triggerChirp('tap');
+              void seek(sec);
+            }}
+            onScrubChange={(isScrubbing) => {
+              onScrubStateChange?.(isScrubbing);
+            }}
+          />
+        </div>
+
+        {/* Right: Master Group / Deck Gain + Mute Pill */}
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={!canControl}
+            aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+            aria-pressed={isMuted}
+            onClick={handleToggleMute}
+            className={`lcars-pill inline-flex min-h-[34px] shrink-0 items-center gap-1 px-3 text-xs font-bold tracking-[0.06em] ${
+              isMuted ? 'lcars-pill-red' : 'lcars-pill-gold'
+            }`}
+          >
+            {isMuted ? (
+              <VolumeX className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span className="lcars-mono w-8 text-right">
+              {isMuted ? 'MUTE' : `${displayedVolume}%`}
+            </span>
+          </button>
+
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.14em] text-[var(--lcars-text-muted)]">
+              <span className="lcars-mono truncate">
+                {isSyncedGroup
+                  ? `GROUP GAIN (${activeGroup?.members.length ?? 2})`
+                  : 'DECK GAIN'}
+              </span>
+              <span className="lcars-mono text-[var(--lcars-gold)]">
+                {displayedVolume}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              disabled={!canControl}
+              value={displayedVolume}
+              aria-label={isSyncedGroup ? 'Master sync group gain' : 'Active deck gain'}
+              aria-valuetext={isMuted ? 'Muted' : `${displayedVolume}%`}
+              style={
+                {
+                  '--slider-progress': `${displayedVolume}%`,
+                } as React.CSSProperties
+              }
+              onPointerDown={() => captureBaseVolumes()}
+              onKeyDown={() => captureBaseVolumes()}
+              onChange={handleVolumeInput}
+              onPointerUp={(e) => handleVolumeRelease(Number(e.currentTarget.value))}
+              onKeyUp={(e) => handleVolumeRelease(Number(e.currentTarget.value))}
+              onBlur={(e) => {
+                if (draggingVolume !== null) {
+                  handleVolumeRelease(Number(e.currentTarget.value));
+                }
+              }}
+              className="lcars-range lcars-range-gold w-full"
+            />
+          </div>
+        </div>
+      </div>
+    </footer>
+  );
+};

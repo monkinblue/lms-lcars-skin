@@ -1,0 +1,747 @@
+@import "tailwindcss";
+
+/* ============================================================================
+ * LCARS 47 // Star Trek: The Next Generation (1987-1994) Design System
+ * Pure #000000 backlit acrylic void, Michael Okuda flat color-blocked geometry,
+ * WCAG AA (>= 4.5:1 text, >= 3:1 UI controls), WCAG 2.3.1 flicker-safe motion.
+ * ============================================================================ */
+
+@theme {
+  --font-lcars: 'Antonio', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+:root,
+[data-theme="tng"] {
+  --font-lcars: 'Antonio', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  /* Classic 1987-1994 Enterprise-D (NCC-1701-D) Okuda Palette */
+  --lcars-peach: #FF9966;
+  --lcars-gold: #FFCC66;
+  --lcars-orange: #FF9900;
+  --lcars-lavender: #CC99CC;
+  --lcars-periwinkle: #9999FF;
+  --lcars-cyan: #66CCFF;
+  --lcars-almond: #FFCC99;
+  --lcars-red: #EE5555;
+
+  /* High-contrast ink tokens for solid LCARS bars (>= 4.5:1 AA) */
+  --lcars-ink: #050508;
+  --lcars-ink-on-blue: #050508;
+  --lcars-ink-on-orange: #050508;
+
+  /* Surfaces & Typography */
+  --lcars-bg: #000000;
+  --lcars-panel: #080B12;
+  --lcars-panel-elev: #0F141F;
+  --lcars-surface-card: #05070B;
+  --lcars-text: #F2F5FA;
+  --lcars-text-muted: #A9B8CE;
+  --lcars-border: #263144;
+  --lcars-track-empty: #354259;
+
+  /* Structural tokens */
+  --lcars-gap: 6px;
+  --lcars-focus-ring: #FFCC66;
+  --lcars-glow-primary: rgba(255, 153, 102, 0.34);
+  --lcars-glow-cyan: rgba(102, 204, 255, 0.42);
+  --lcars-glow-gold: rgba(255, 204, 102, 0.38);
+
+  color-scheme: dark;
+}
+
+/* First Contact / Nemesis Sovereign-Class (2373-2379) Palette */
+[data-theme="sovereign"] {
+  --lcars-peach: #7799DD;
+  --lcars-gold: #FFCC66;
+  --lcars-orange: #5588CC;
+  --lcars-lavender: #99AADD;
+  --lcars-periwinkle: #5577BB;
+  --lcars-cyan: #88DDFF;
+  --lcars-almond: #CCE0FF;
+  --lcars-red: #EE5555;
+
+  --lcars-ink: #050508;
+  --lcars-ink-on-blue: #050508;
+  --lcars-ink-on-orange: #050508;
+
+  --lcars-bg: #000000;
+  --lcars-panel: #070B14;
+  --lcars-panel-elev: #0E1524;
+  --lcars-surface-card: #04070D;
+  --lcars-text: #F2F5FA;
+  --lcars-text-muted: #A9B8CE;
+  --lcars-border: #24334C;
+  --lcars-track-empty: #324461;
+
+  --lcars-focus-ring: #88DDFF;
+  --lcars-glow-primary: rgba(119, 153, 221, 0.36);
+  --lcars-glow-cyan: rgba(136, 221, 255, 0.44);
+  --lcars-glow-gold: rgba(255, 204, 102, 0.38);
+}
+
+/* Tactical Red Alert Palette */
+[data-theme="redalert"] {
+  --lcars-peach: #EE4444;
+  --lcars-gold: #FF9944;
+  --lcars-orange: #CC2222;
+  --lcars-lavender: #DD6666;
+  --lcars-periwinkle: #BB3333;
+  --lcars-cyan: #FFBB66;
+  --lcars-almond: #FFCCBB;
+  --lcars-red: #FF3333;
+
+  --lcars-ink: #050508;
+  --lcars-ink-on-blue: #FFFFFF;
+  --lcars-ink-on-orange: #FFFFFF;
+
+  --lcars-bg: #000000;
+  --lcars-panel: #100709;
+  --lcars-panel-elev: #1A0B0F;
+  --lcars-surface-card: #0A0406;
+  --lcars-text: #F7F2F3;
+  --lcars-text-muted: #D2B2B7;
+  --lcars-border: #47232A;
+  --lcars-track-empty: #592C34;
+
+  --lcars-focus-ring: #FFBB66;
+  --lcars-glow-primary: rgba(238, 68, 68, 0.38);
+  --lcars-glow-cyan: rgba(255, 187, 102, 0.42);
+  --lcars-glow-gold: rgba(255, 153, 68, 0.42);
+}
+
+/* ============================================================================
+ * Base Document & Accessibility Primitives
+ * ============================================================================ */
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--lcars-bg);
+    color: var(--lcars-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2.5px solid var(--lcars-focus-ring);
+    outline-offset: 2px;
+  }
+
+  @media (forced-colors: active) {
+    :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+      outline: 2.5px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* ============================================================================
+ * Shared LCARS Component Utilities
+ * ============================================================================ */
+
+@layer components {
+  /* Typography */
+  .lcars-display {
+    font-family: var(--font-lcars);
+    text-transform: uppercase;
+    letter-spacing: 0.055em;
+    line-height: 1.08;
+    font-weight: 700;
+  }
+
+  .lcars-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Okuda Capsule Buttons (NOTE: no forced nowrap so multi-line cards wrap cleanly) */
+  .lcars-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    min-height: 2.25rem;
+    padding: 0.38rem 0.95rem;
+    border-radius: 9999px;
+    border: 1.5px solid transparent;
+    background-color: var(--lcars-peach);
+    color: var(--lcars-ink);
+    font-family: var(--font-lcars);
+    font-size: 0.92rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    line-height: 1.15;
+    text-transform: uppercase;
+    text-align: center;
+    cursor: pointer;
+    user-select: none;
+    transition:
+      filter 120ms ease,
+      background-color 140ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease,
+      transform 90ms ease;
+  }
+
+  .lcars-pill:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  .lcars-pill:active:not(:disabled) {
+    filter: brightness(0.95);
+    transform: translateY(0.5px);
+  }
+
+  .lcars-pill:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+    filter: saturate(0.55);
+  }
+
+  /* Sidebar Okuda Block Navigation Pill (Flat Left Spine, Rounded Right Edge)
+   * Placed BEFORE .lcars-pill-* color & active modifiers so section colors
+   * and .lcars-pill-active apply cleanly at equal specificity. */
+  .lcars-spine-pill {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.75rem 0.45rem 0.65rem;
+    border: 1.5px solid transparent;
+    border-radius: 0 9999px 9999px 0;
+    background-color: var(--lcars-peach);
+    color: var(--lcars-ink);
+    font-family: var(--font-lcars);
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition:
+      filter 120ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease;
+  }
+
+  .lcars-spine-pill:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  .lcars-pill-peach {
+    background-color: var(--lcars-peach);
+    color: var(--lcars-ink);
+  }
+
+  .lcars-pill-gold {
+    background-color: var(--lcars-gold);
+    color: var(--lcars-ink);
+  }
+
+  .lcars-pill-lavender {
+    background-color: var(--lcars-lavender);
+    color: var(--lcars-ink);
+  }
+
+  .lcars-pill-blue {
+    background-color: var(--lcars-periwinkle);
+    color: var(--lcars-ink-on-blue);
+  }
+
+  .lcars-pill-cyan {
+    background-color: var(--lcars-cyan);
+    color: var(--lcars-ink);
+  }
+
+  .lcars-pill-red {
+    background-color: var(--lcars-red);
+    color: var(--lcars-ink);
+  }
+
+  .lcars-pill-outline {
+    background-color: rgba(8, 11, 18, 0.92);
+    color: var(--lcars-almond);
+    border-color: var(--lcars-peach);
+  }
+
+  .lcars-pill-outline:hover:not(:disabled) {
+    filter: none;
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: var(--lcars-gold);
+    color: #FFFFFF;
+  }
+
+  .lcars-pill-active {
+    background-color: var(--lcars-gold);
+    color: var(--lcars-ink);
+    border-color: #FFFFFF;
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.72),
+      0 0 14px var(--lcars-glow-gold);
+  }
+
+  .lcars-pill-active:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  .lcars-spine-pill.lcars-pill-active {
+    background-color: var(--lcars-gold);
+    color: var(--lcars-ink);
+    border-color: #FFFFFF;
+    box-shadow:
+      inset 6px 0 0 #FFFFFF,
+      0 0 14px var(--lcars-glow-gold);
+  }
+
+  @media (pointer: coarse) {
+    .lcars-pill {
+      min-height: 2.75rem;
+    }
+  }
+
+  /* Okuda Panels & Left-Stripe Bracket Cards */
+  .lcars-panel {
+    background-color: var(--lcars-panel);
+    border: 1px solid var(--lcars-border);
+    border-radius: 14px;
+    min-inline-size: 0;
+  }
+
+  .lcars-panel-bracket {
+    position: relative;
+    background-color: var(--lcars-surface-card);
+    border: 1px solid var(--lcars-border);
+    border-left: 7px solid var(--lcars-bracket-color, var(--lcars-peach));
+    border-radius: 14px 12px 12px 14px;
+    min-inline-size: 0;
+  }
+
+  /* Recessed LCARS Console Text Inputs & Selects */
+  .lcars-input {
+    display: block;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.45rem 0.85rem;
+    border-radius: 9999px;
+    border: 1.5px solid var(--lcars-border);
+    background-color: #04060A;
+    color: var(--lcars-text);
+    font-family: var(--font-sans);
+    font-size: 0.9rem;
+    line-height: 1.3;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
+
+  .lcars-input::placeholder {
+    color: var(--lcars-text-muted);
+    opacity: 0.85;
+  }
+
+  .lcars-input:hover:not(:disabled) {
+    border-color: var(--lcars-peach);
+  }
+
+  .lcars-input:focus-visible {
+    outline: 2.5px solid var(--lcars-focus-ring);
+    outline-offset: 2px;
+    border-color: var(--lcars-cyan);
+    box-shadow: 0 0 0 3px rgba(102, 204, 255, 0.16);
+  }
+
+  .lcars-input:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  select.lcars-input option {
+    background-color: #080B12;
+    color: var(--lcars-text);
+  }
+
+  /* Micro Status Badges */
+  .lcars-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.16rem 0.6rem;
+    border-radius: 9999px;
+    background-color: var(--lcars-panel-elev);
+    border: 1px solid var(--lcars-border);
+    color: var(--lcars-almond);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    line-height: 1.25;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .lcars-badge-gold {
+    background-color: rgba(255, 204, 102, 0.16);
+    border-color: var(--lcars-gold);
+    color: var(--lcars-gold);
+  }
+
+  .lcars-badge-cyan {
+    background-color: rgba(102, 204, 255, 0.16);
+    border-color: var(--lcars-cyan);
+    color: var(--lcars-cyan);
+  }
+
+  .lcars-badge-lavender {
+    background-color: rgba(204, 153, 204, 0.16);
+    border-color: var(--lcars-lavender);
+    color: var(--lcars-lavender);
+  }
+
+  .lcars-badge-red {
+    background-color: rgba(238, 85, 85, 0.18);
+    border-color: var(--lcars-red);
+    color: #FF8888;
+  }
+
+  /* ==========================================================================
+   * Accessible Native Range Sliders (.lcars-range & .lcars-range-gold)
+   * SEPARATE vendor pseudo-element rules (NEVER comma-combined!)
+   * ========================================================================== */
+
+  .lcars-range,
+  .lcars-range-gold {
+    --slider-progress: 0%;
+    --range-fill: var(--lcars-cyan);
+    --range-thumb: var(--lcars-almond);
+    appearance: none;
+    -webkit-appearance: none;
+    inline-size: 100%;
+    block-size: 2.5rem;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .lcars-range-gold {
+    --range-fill: var(--lcars-gold);
+    --range-thumb: var(--lcars-gold);
+  }
+
+  .lcars-range:disabled,
+  .lcars-range-gold:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* WebKit / Chromium Track */
+  .lcars-range::-webkit-slider-runnable-track {
+    height: 10px;
+    border-radius: 9999px;
+    background: linear-gradient(
+      to right,
+      var(--range-fill) 0%,
+      var(--range-fill) var(--slider-progress),
+      var(--lcars-track-empty) var(--slider-progress),
+      var(--lcars-track-empty) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  .lcars-range-gold::-webkit-slider-runnable-track {
+    height: 10px;
+    border-radius: 9999px;
+    background: linear-gradient(
+      to right,
+      var(--range-fill) 0%,
+      var(--range-fill) var(--slider-progress),
+      var(--lcars-track-empty) var(--slider-progress),
+      var(--lcars-track-empty) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  /* WebKit / Chromium Thumb */
+  .lcars-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 26px;
+    margin-top: -9px;
+    border-radius: 7px;
+    background-color: var(--range-thumb);
+    border: 2px solid #000000;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+  }
+
+  .lcars-range-gold::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 26px;
+    margin-top: -9px;
+    border-radius: 7px;
+    background-color: var(--range-thumb);
+    border: 2px solid #000000;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+  }
+
+  /* Firefox Track */
+  .lcars-range::-moz-range-track {
+    height: 10px;
+    border-radius: 9999px;
+    background-color: var(--lcars-track-empty);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  .lcars-range-gold::-moz-range-track {
+    height: 10px;
+    border-radius: 9999px;
+    background-color: var(--lcars-track-empty);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  /* Firefox Filled Progress */
+  .lcars-range::-moz-range-progress {
+    height: 10px;
+    border-radius: 9999px;
+    background-color: var(--range-fill);
+  }
+
+  .lcars-range-gold::-moz-range-progress {
+    height: 10px;
+    border-radius: 9999px;
+    background-color: var(--range-fill);
+  }
+
+  /* Firefox Thumb */
+  .lcars-range::-moz-range-thumb {
+    width: 14px;
+    height: 26px;
+    border-radius: 7px;
+    background-color: var(--range-thumb);
+    border: 2px solid #000000;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+  }
+
+  .lcars-range-gold::-moz-range-thumb {
+    width: 14px;
+    height: 26px;
+    border-radius: 7px;
+    background-color: var(--range-thumb);
+    border: 2px solid #000000;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+  }
+
+  /* ==========================================================================
+   * Native <dialog> Modals (.lcars-dialog & .lcars-dialog-red)
+   * Display strictly scoped to dialog[open]; dual scroll-lock rules applied.
+   * ========================================================================== */
+
+  dialog.lcars-dialog,
+  dialog.lcars-dialog-red {
+    margin: auto;
+    padding: 0;
+    width: min(92vw, 40rem);
+    max-height: min(88dvh, 46rem);
+    background-color: var(--lcars-panel);
+    color: var(--lcars-text);
+    border: 2px solid var(--lcars-peach);
+    border-left: 16px solid var(--lcars-orange);
+    border-radius: 22px 16px 16px 22px;
+    box-shadow:
+      0 24px 64px rgba(0, 0, 0, 0.88),
+      0 0 36px var(--lcars-glow-primary);
+    overflow: hidden;
+  }
+
+  dialog.lcars-dialog-red {
+    border-color: var(--lcars-red);
+    border-left-color: var(--lcars-red);
+    box-shadow:
+      0 24px 64px rgba(0, 0, 0, 0.9),
+      0 0 38px rgba(238, 85, 85, 0.35);
+  }
+
+  dialog.lcars-dialog[open],
+  dialog.lcars-dialog-red[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  dialog.lcars-dialog:modal,
+  dialog.lcars-dialog-red:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog.lcars-dialog::backdrop,
+  dialog.lcars-dialog-red::backdrop {
+    background-color: rgba(0, 0, 0, 0.82);
+    backdrop-filter: blur(4px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  /* ==========================================================================
+   * LCARS Scrollable Containers (.lcars-scroll)
+   * Standard scrollbar-color + @supports fallback for legacy WebKit.
+   * ========================================================================== */
+
+  .lcars-scroll {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--lcars-peach) #0C111C;
+  }
+
+  @supports not (scrollbar-color: auto) {
+    .lcars-scroll {
+      scrollbar-width: auto;
+    }
+
+    .lcars-scroll::-webkit-scrollbar {
+      width: 9px;
+      height: 9px;
+    }
+
+    .lcars-scroll::-webkit-scrollbar-track {
+      background-color: #0C111C;
+      border-radius: 9999px;
+    }
+
+    .lcars-scroll::-webkit-scrollbar-thumb {
+      background-color: var(--lcars-peach);
+      border-radius: 9999px;
+      border: 2px solid #0C111C;
+    }
+  }
+
+  /* ==========================================================================
+   * 24th-Century Enterprise-D Console Bulkhead Bezel ([data-frame="on"] >= md)
+   * ========================================================================== */
+
+  .lcars-bulkhead-outer {
+    background-color: var(--lcars-bg);
+  }
+
+  @media (min-width: 768px) {
+    [data-frame="on"] .lcars-bulkhead-outer {
+      padding: 10px;
+      background: radial-gradient(
+        120% 90% at 50% 0%,
+        #161C27 0%,
+        #0A0D14 55%,
+        #04060A 100%
+      );
+    }
+
+    [data-frame="on"] .lcars-bulkhead-inner {
+      border-radius: 22px;
+      border: 1.5px solid #2A3446;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 0 0 1px #000000,
+        0 18px 48px rgba(0, 0, 0, 0.92);
+    }
+  }
+
+  /* ==========================================================================
+   * Decorative Okuda Animations (Opt-In: Reduced-Motion & data-motion Safe)
+   * Strictly < 1.5 Hz smooth sine/opacity breathing (WCAG 2.3.1 compliant).
+   * ========================================================================== */
+
+  .lcars-pulse-soft {
+    opacity: 0.95;
+  }
+
+  .lcars-msd-ring {
+    opacity: 0.85;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  .lcars-boot-bar {
+    opacity: 1;
+    transform: scaleX(1);
+    transform-origin: left center;
+  }
+}
+
+@keyframes lcarsBreath {
+  0%,
+  100% {
+    opacity: 0.68;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes lcarsWarpRing {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+}
+
+@keyframes lcarsConduitWave {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes lcarsBootReveal {
+  0% {
+    opacity: 0.15;
+    transform: scaleX(0.2);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="off"]) .lcars-pulse-soft {
+    animation: lcarsBreath 2.4s ease-in-out infinite;
+  }
+
+  :root:not([data-motion="off"]) .lcars-msd-ring {
+    animation: lcarsWarpRing 2.1s ease-in-out infinite;
+  }
+
+  :root:not([data-motion="off"]) .lcars-conduit-active {
+    animation: lcarsConduitWave 1.55s ease-in-out infinite;
+  }
+
+  :root:not([data-motion="off"]) .lcars-boot-bar {
+    animation: lcarsBootReveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}

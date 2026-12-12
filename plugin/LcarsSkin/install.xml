@@ -1,0 +1,17 @@
+<?xml version='1.0' standalone='yes'?>
+<extensions>
+  <id>8b1c70d3-f448-4f03-a182-d9648c98db01</id>
+  <name>PLUGIN_LCARSSKIN</name>
+  <description>PLUGIN_LCARSSKIN_DESC</description>
+  <module>Plugins::LcarsSkin::Plugin</module>
+  <version>1.0.0</version>
+  <creator>monkinblue</creator>
+  <homepageURL>https://github.com/monkinblue/lms-lcars-skin</homepageURL>
+  <defaultState>enabled</defaultState>
+  <type>2</type>
+  <targetApplication>
+    <id>SlimServer</id>
+    <minVersion>8.0.0</minVersion>
+    <maxVersion>*</maxVersion>
+  </targetApplication>
+</extensions>

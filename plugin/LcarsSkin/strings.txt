@@ -1,0 +1,8 @@
+PLUGIN_LCARSSKIN
+	EN	LCARS 47 Skin (TNG)
+
+PLUGIN_LCARSSKIN_DESC
+	EN	Star Trek: The Next Generation LCARS 47 mainframe terminal web skin for Lyrion Music Server.
+
+LCARS_SKIN
+	EN	LCARS 47 (TNG)
