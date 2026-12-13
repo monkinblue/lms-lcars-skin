@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  Check,
   Database,
+  Edit3,
   Moon,
   Power,
   RefreshCw,
@@ -11,12 +13,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/deck/ConfirmDialog';
-import {
-  formatLibraryDuration,
-  formatSleepCountdown,
-} from '@/lms/seekInterpolation';
+import { formatLibraryDuration } from '@/lms/seekInterpolation';
 import type { PlayerAudioPrefs } from '@/lms/types';
-import { useLms } from '@/state';
+import { useLms, useSleepCountdown } from '@/state';
 
 const SLEEP_PRESETS_MIN = [15, 30, 45, 60, 90];
 
@@ -33,42 +32,57 @@ export const EngineeringOpsView: React.FC = () => {
   const {
     serverStatus,
     rescanProgress,
+    players,
     activePlayer,
     status,
     triggerRescan,
     abortRescan,
     setSleepTimer,
     setPower,
+    renamePlayer,
     getPlayerAudioPrefs,
     setPlayerAudioPrefs,
     cliHistory,
+    cliCommandHistory,
     executeCli,
     clearCliHistory,
     statusLogs,
     clearStatusLogs,
+    pushLog,
     triggerChirp,
   } = useLms();
 
   const [confirmWipeOpen, setConfirmWipeOpen] = useState<boolean>(false);
   const [customSleepMin, setCustomSleepMin] = useState<string>('20');
 
-  // CLI Console state
+  // Deck rename inline form state
+  const [renameDraft, setRenameDraft] = useState<string>('');
+  const [renaming, setRenaming] = useState<boolean>(false);
+
+  // CLI Console state (uses persistent cliCommandHistory from LmsContext!)
   const [cliInput, setCliInput] = useState<string>('');
   const [cliRunning, setCliRunning] = useState<boolean>(false);
-  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
 
-  // Active Deck Audio Matrix prefs
+  // Active Deck Audio Matrix prefs (all 5 LMS playerpref controls)
   const [audioPrefs, setAudioPrefs] = useState<PlayerAudioPrefs | null>(null);
   const [audioPrefsSaving, setAudioPrefsSaving] = useState<boolean>(false);
 
+  const activePlayerId = activePlayer?.id ?? null;
+  const activePlayerName = activePlayer?.name ?? '';
+
   useEffect(() => {
-    if (!activePlayer) {
+    setRenameDraft(activePlayerName);
+  }, [activePlayerId, activePlayerName]);
+
+  // Depend ONLY on activePlayerId (primitive string) — prevents 5-RPC spam on every 10s poll!
+  useEffect(() => {
+    if (!activePlayerId) {
       setAudioPrefs(null);
       return;
     }
     let cancelled = false;
-    void getPlayerAudioPrefs(activePlayer.id)
+    void getPlayerAudioPrefs(activePlayerId)
       .then((prefs) => {
         if (!cancelled) setAudioPrefs(prefs);
       })
@@ -78,18 +92,17 @@ export const EngineeringOpsView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [activePlayer, getPlayerAudioPrefs]);
+  }, [activePlayerId, getPlayerAudioPrefs]);
 
   const stats = serverStatus?.libraryStats;
   const isScanning = Boolean(rescanProgress?.rescanning || stats?.scanning);
-  const sleepSec = status?.sleepRemainingSec ?? 0;
+  const sleep = useSleepCountdown(status?.sleepRemainingSec, status?.updatedAt);
 
   const runCliCommand = async (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed || cliRunning) return;
     triggerChirp('tap');
     setCliRunning(true);
-    setCmdHistory((prev) => [trimmed, ...prev.filter((c) => c !== trimmed)].slice(0, 40));
     setHistoryCursor(-1);
     setCliInput('');
     try {
@@ -101,13 +114,13 @@ export const EngineeringOpsView: React.FC = () => {
 
   const handleCliKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowUp') {
-      if (cmdHistory.length === 0) return;
+      if (cliCommandHistory.length === 0) return;
       e.preventDefault();
-      const nextIdx = Math.min(cmdHistory.length - 1, historyCursor + 1);
+      const nextIdx = Math.min(cliCommandHistory.length - 1, historyCursor + 1);
       setHistoryCursor(nextIdx);
-      setCliInput(cmdHistory[nextIdx] ?? '');
+      setCliInput(cliCommandHistory[nextIdx] ?? '');
     } else if (e.key === 'ArrowDown') {
-      if (cmdHistory.length === 0) return;
+      if (cliCommandHistory.length === 0) return;
       e.preventDefault();
       const nextIdx = historyCursor - 1;
       if (nextIdx < 0) {
@@ -115,21 +128,46 @@ export const EngineeringOpsView: React.FC = () => {
         setCliInput('');
       } else {
         setHistoryCursor(nextIdx);
-        setCliInput(cmdHistory[nextIdx] ?? '');
+        setCliInput(cliCommandHistory[nextIdx] ?? '');
       }
     }
   };
 
   const handleUpdateAudioPrefs = async (patch: Partial<PlayerAudioPrefs>) => {
-    if (!activePlayer || audioPrefsSaving) return;
+    if (!activePlayerId || audioPrefsSaving) return;
     triggerChirp('confirm');
     setAudioPrefsSaving(true);
     try {
-      const updated = await setPlayerAudioPrefs(patch, activePlayer.id);
+      const updated = await setPlayerAudioPrefs(patch, activePlayerId);
       setAudioPrefs(updated);
+    } catch (err) {
+      pushLog(
+        'error',
+        'AUDIO',
+        `Deck audio matrix update failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setAudioPrefsSaving(false);
     }
+  };
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = renameDraft.trim();
+    if (!activePlayerId || !cleaned || cleaned === activePlayerName || renaming) return;
+    triggerChirp('confirm');
+    setRenaming(true);
+    try {
+      await renamePlayer(activePlayerId, cleaned);
+    } finally {
+      setRenaming(false);
+    }
+  };
+
+  const resolveCliTargetLabel = (playerId: string): string => {
+    if (!playerId) return 'SERVER';
+    const found = players.find((p) => p.id.toLowerCase() === playerId.toLowerCase());
+    return found ? found.name.split('//')[0]?.trim() || found.name : playerId;
   };
 
   return (
@@ -153,7 +191,7 @@ export const EngineeringOpsView: React.FC = () => {
         </div>
       </section>
 
-      {/* Top Grid: Archive Rescan + Auto-Standby Sleep & Power */}
+      {/* Top Grid: Archive Rescan + Auto-Standby Sleep, Power, Rename & 5-Control Audio Matrix */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Library Index & Subspace Rescan */}
         <section
@@ -297,9 +335,9 @@ export const EngineeringOpsView: React.FC = () => {
           )}
         </section>
 
-        {/* Auto-Standby Sleep Timer, Power Relay & Deck Audio Matrix */}
+        {/* Auto-Standby Sleep Timer, Power Relay, Rename & 5-Control Deck Audio Matrix */}
         <section
-          aria-label="Sleep Timer and Deck Power Relay"
+          aria-label="Sleep Timer, Deck Power Relay and Audio Matrix"
           className="lcars-panel lcars-panel-bracket flex flex-col gap-3.5 p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -311,37 +349,77 @@ export const EngineeringOpsView: React.FC = () => {
             </div>
             <span
               className={`lcars-badge ${
-                sleepSec > 0 ? 'lcars-badge-lavender' : 'lcars-badge-gold'
+                sleep.isFinalMinute
+                  ? 'lcars-badge-gold lcars-sleep-pulse'
+                  : sleep.isActive
+                    ? 'lcars-badge-lavender'
+                    : 'lcars-badge-gold'
               }`}
             >
-              SLEEP: {formatSleepCountdown(sleepSec)}
+              SLEEP: {sleep.isActive ? sleep.tMinusLabel : 'OFF'}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--lcars-border)] bg-[#05080f] px-3.5 py-2.5">
-            <div className="min-w-0">
-              <p className="lcars-mono text-[10px] uppercase tracking-[0.14em] text-[var(--lcars-text-muted)]">
-                ACTIVE DECK POWER RELAY
-              </p>
-              <p className="truncate text-sm font-semibold text-[var(--lcars-text)]">
-                {activePlayer?.name ?? 'NO DECK SELECTED'}
-              </p>
+          {/* Power Relay + Inline Deck Rename */}
+          <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--lcars-border)] bg-[#05080f] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="lcars-mono text-[10px] uppercase tracking-[0.14em] text-[var(--lcars-text-muted)]">
+                  ACTIVE DECK POWER RELAY
+                </p>
+                <p className="truncate text-sm font-semibold text-[var(--lcars-text)]">
+                  {activePlayer?.name ?? 'NO DECK SELECTED'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!activePlayer}
+                onClick={() => {
+                  if (!activePlayer) return;
+                  triggerChirp('confirm');
+                  void setPower(!activePlayer.power, activePlayer.id);
+                }}
+                className={`lcars-pill inline-flex min-h-[34px] items-center gap-1.5 px-4 text-xs font-bold tracking-[0.08em] ${
+                  activePlayer?.power ? 'lcars-pill-cyan' : 'lcars-pill-peach'
+                }`}
+              >
+                <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{activePlayer?.power ? 'POWER: ONLINE' : 'POWER: STANDBY'}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={!activePlayer}
-              onClick={() => {
-                if (!activePlayer) return;
-                triggerChirp('confirm');
-                void setPower(!activePlayer.power, activePlayer.id);
-              }}
-              className={`lcars-pill inline-flex min-h-[34px] items-center gap-1.5 px-4 text-xs font-bold tracking-[0.08em] ${
-                activePlayer?.power ? 'lcars-pill-cyan' : 'lcars-pill-peach'
-              }`}
-            >
-              <Power className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{activePlayer?.power ? 'POWER: ONLINE' : 'POWER: STANDBY'}</span>
-            </button>
+
+            {activePlayer && (
+              <form
+                onSubmit={(e) => void handleRenameSubmit(e)}
+                className="flex flex-wrap items-center gap-2 border-t border-[var(--lcars-border)]/70 pt-2.5"
+              >
+                <label
+                  htmlFor="lcars-rename-deck"
+                  className="lcars-mono flex items-center gap-1 text-[10px] uppercase tracking-[0.12em] text-[var(--lcars-text-muted)]"
+                >
+                  <Edit3 className="h-3 w-3 text-[var(--lcars-peach)]" aria-hidden="true" />
+                  <span>DESIGNATION</span>
+                </label>
+                <input
+                  id="lcars-rename-deck"
+                  type="text"
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  placeholder="Deck designation name..."
+                  className="lcars-input min-w-[140px] flex-1 rounded-full px-3 py-1 text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    renaming || !renameDraft.trim() || renameDraft.trim() === activePlayerName
+                  }
+                  className="lcars-pill lcars-pill-peach inline-flex min-h-[30px] items-center gap-1 px-3 text-[11px] font-bold"
+                >
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                  <span>{renaming ? 'SAVING...' : 'RENAME'}</span>
+                </button>
+              </form>
+            )}
           </div>
 
           {/* Sleep Timer Presets + Custom */}
@@ -363,7 +441,7 @@ export const EngineeringOpsView: React.FC = () => {
               ))}
               <button
                 type="button"
-                disabled={!activePlayer || sleepSec <= 0}
+                disabled={!activePlayer || !sleep.isActive}
                 onClick={() => {
                   triggerChirp('tap');
                   void setSleepTimer(0);
@@ -406,14 +484,15 @@ export const EngineeringOpsView: React.FC = () => {
             </form>
           </div>
 
-          {/* Deck Audio Matrix Prefs */}
+          {/* Full 5-Control Deck Audio Matrix Prefs */}
           {audioPrefs && activePlayer && (
             <div className="border-t border-[var(--lcars-border)] pt-3">
-              <p className="lcars-display mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-[var(--lcars-cyan)]">
+              <p className="lcars-display mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-[var(--lcars-cyan)]">
                 <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
                 DECK AUDIO MATRIX ({activePlayer.name})
               </p>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <label className="flex flex-col gap-1 text-[11px]">
                   <span className="lcars-mono text-[var(--lcars-text-muted)]">REPLAYGAIN</span>
                   <select
@@ -452,6 +531,105 @@ export const EngineeringOpsView: React.FC = () => {
                     <option value={4}>FADE IN/OUT</option>
                   </select>
                 </label>
+
+                <div className="flex flex-col gap-1 rounded-xl border border-[var(--lcars-border)] bg-[#05080f] px-3 py-2 sm:col-span-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <label
+                      htmlFor="lcars-transition-duration"
+                      className="lcars-mono text-[var(--lcars-text-muted)]"
+                    >
+                      TRANSITION DURATION
+                    </label>
+                    <span className="lcars-mono font-bold text-[var(--lcars-gold)]">
+                      {audioPrefs.transitionDuration}S
+                    </span>
+                  </div>
+                  <input
+                    id="lcars-transition-duration"
+                    type="range"
+                    min={0}
+                    max={30}
+                    step={1}
+                    disabled={audioPrefsSaving}
+                    value={audioPrefs.transitionDuration}
+                    style={
+                      {
+                        '--slider-progress': `${(audioPrefs.transitionDuration / 30) * 100}%`,
+                      } as React.CSSProperties
+                    }
+                    onChange={(e) => {
+                      const nextDur = Number(e.target.value);
+                      setAudioPrefs((prev) =>
+                        prev ? { ...prev, transitionDuration: nextDur } : prev,
+                      );
+                    }}
+                    onPointerUp={(e) =>
+                      void handleUpdateAudioPrefs({
+                        transitionDuration: Number(e.currentTarget.value),
+                      })
+                    }
+                    onKeyUp={(e) =>
+                      void handleUpdateAudioPrefs({
+                        transitionDuration: Number(e.currentTarget.value),
+                      })
+                    }
+                    className="lcars-range w-full"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={audioPrefsSaving}
+                  aria-pressed={audioPrefs.syncVolume}
+                  onClick={() =>
+                    void handleUpdateAudioPrefs({ syncVolume: !audioPrefs.syncVolume })
+                  }
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--lcars-border)] bg-[#05080f] px-3 py-2 text-left hover:border-[var(--lcars-cyan)]/70"
+                >
+                  <div className="min-w-0">
+                    <p className="lcars-mono text-[10px] text-[var(--lcars-text-muted)]">
+                      SYNC VOLUME
+                    </p>
+                    <p className="text-xs font-semibold text-[var(--lcars-text)]">
+                      {audioPrefs.syncVolume ? 'SYNCED GAIN' : 'INDEPENDENT'}
+                    </p>
+                  </div>
+                  <span
+                    className={`lcars-pill shrink-0 px-2.5 py-0.5 text-[10px] font-bold ${
+                      audioPrefs.syncVolume ? 'lcars-pill-cyan' : 'lcars-pill-outline'
+                    }`}
+                  >
+                    {audioPrefs.syncVolume ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={audioPrefsSaving}
+                  aria-pressed={audioPrefs.digitalVolumeControl}
+                  onClick={() =>
+                    void handleUpdateAudioPrefs({
+                      digitalVolumeControl: !audioPrefs.digitalVolumeControl,
+                    })
+                  }
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--lcars-border)] bg-[#05080f] px-3 py-2 text-left hover:border-[var(--lcars-gold)]/70"
+                >
+                  <div className="min-w-0">
+                    <p className="lcars-mono text-[10px] text-[var(--lcars-text-muted)]">
+                      VOLUME OUTPUT
+                    </p>
+                    <p className="text-xs font-semibold text-[var(--lcars-text)]">
+                      {audioPrefs.digitalVolumeControl ? 'DIGITAL ATTEN' : 'FIXED 100%'}
+                    </p>
+                  </div>
+                  <span
+                    className={`lcars-pill shrink-0 px-2.5 py-0.5 text-[10px] font-bold ${
+                      audioPrefs.digitalVolumeControl ? 'lcars-pill-gold' : 'lcars-pill-outline'
+                    }`}
+                  >
+                    {audioPrefs.digitalVolumeControl ? 'DIGITAL' : 'FIXED'}
+                  </span>
+                </button>
               </div>
             </div>
           )}
@@ -526,7 +704,7 @@ export const EngineeringOpsView: React.FC = () => {
           </button>
         </form>
 
-        {/* Formatted CLI Output Feed */}
+        {/* Formatted CLI Output Feed with Target Player & Warning Badges */}
         <div className="lcars-scroll max-h-80 overflow-y-auto rounded-2xl border border-[var(--lcars-border)] bg-[#030509] p-3">
           {cliHistory.length === 0 ? (
             <p className="lcars-mono text-xs text-[var(--lcars-text-muted)]">
@@ -534,35 +712,51 @@ export const EngineeringOpsView: React.FC = () => {
             </p>
           ) : (
             <div className="flex flex-col gap-3">
-              {[...cliHistory].reverse().map((entry) => (
-                <div
-                  key={entry.id}
-                  className="rounded-xl border border-[var(--lcars-border)] bg-[#060a12] p-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--lcars-border)] pb-1.5">
-                    <span className="lcars-mono break-all text-xs font-semibold text-[var(--lcars-gold)]">
-                      &gt; {entry.rawInput}
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <span
-                        className={`lcars-badge ${
-                          entry.ok ? 'lcars-badge-cyan' : 'lcars-badge-red'
-                        }`}
-                      >
-                        {entry.ok ? 'OK' : 'ERR'}
+              {[...cliHistory].reverse().map((entry) => {
+                const targetLabel = resolveCliTargetLabel(entry.playerId);
+                return (
+                  <div
+                    key={entry.id}
+                    className="rounded-xl border border-[var(--lcars-border)] bg-[#060a12] p-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--lcars-border)] pb-1.5">
+                      <span className="lcars-mono break-all text-xs font-semibold text-[var(--lcars-gold)]">
+                        &gt; {entry.rawInput}
                       </span>
-                      <span className="lcars-mono text-[11px] text-[var(--lcars-text-muted)]">
-                        {entry.durationMs}ms
-                      </span>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <span
+                          className={`lcars-badge ${
+                            entry.playerId ? 'lcars-badge-lavender' : 'lcars-badge-gold'
+                          }`}
+                          title={entry.playerId ? `Target player: ${entry.playerId}` : 'Server-scoped command'}
+                        >
+                          {targetLabel}
+                        </span>
+                        <span
+                          className={`lcars-badge ${
+                            entry.ok ? 'lcars-badge-cyan' : 'lcars-badge-red'
+                          }`}
+                        >
+                          {entry.ok ? 'OK' : 'ERR'}
+                        </span>
+                        <span className="lcars-mono text-[11px] text-[var(--lcars-text-muted)]">
+                          {entry.durationMs}ms
+                        </span>
+                      </div>
                     </div>
+                    {entry.warning && (
+                      <p className="lcars-mono mt-1.5 rounded-lg border border-[var(--lcars-gold)]/50 bg-[#181206] px-2.5 py-1 text-[11px] text-[var(--lcars-gold)]">
+                        WARN: {entry.warning}
+                      </p>
+                    )}
+                    <pre className="lcars-mono mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--lcars-text)]">
+                      {entry.ok
+                        ? JSON.stringify(entry.result, null, 2)
+                        : entry.error ?? 'Unknown error'}
+                    </pre>
                   </div>
-                  <pre className="lcars-mono mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--lcars-text)]">
-                    {entry.ok
-                      ? JSON.stringify(entry.result, null, 2)
-                      : entry.error ?? 'Unknown error'}
-                  </pre>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

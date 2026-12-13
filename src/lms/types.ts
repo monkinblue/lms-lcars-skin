@@ -15,6 +15,7 @@ export type ConnectionStatus =
   | 'connected'
   | 'disconnected'
   | 'error'
+  | 'auth_error'
   | 'demo';
 
 export type XmlBrowserActionKind = 'go' | 'play' | 'add' | 'insert';
@@ -201,6 +202,9 @@ export interface XmlBrowserPage {
   total: number;
   offset: number;
   baseActions?: XmlBrowserActions;
+  actionSpec?: XmlBrowserActionSpec;
+  itemParams?: Record<string, string | number>;
+  commonParams?: Record<string, string | number>;
 }
 
 export interface SearchResults {
@@ -307,6 +311,7 @@ export interface CliHistoryEntry {
   ok: boolean;
   result?: unknown;
   error?: string;
+  warning?: string;
   durationMs: number;
 }
 

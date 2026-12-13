@@ -50,17 +50,23 @@ export interface XmlBrowserBrowseOptions {
   useMenuMode?: boolean;
   actionSpec?: XmlBrowserActionSpec;
   itemParams?: Record<string, string | number>;
+  commonParams?: Record<string, string | number>;
 }
 
 export interface LmsApi {
   // Server & Players
   getServerStatus(): Promise<ServerStatus>;
   getPlayers(): Promise<Player[]>;
-  getPlayerStatus(playerId: string, queueLimit?: number): Promise<PlaybackStatus>;
+  getPlayerStatus(
+    playerId: string,
+    queueLimit?: number,
+    hintWindowStart?: number,
+  ): Promise<PlaybackStatus>;
   getQueueSlice(playerId: string, start: number, limit?: number): Promise<Track[]>;
   getRescanProgress(): Promise<RescanProgress>;
   triggerRescan(mode?: 'rescan' | 'wipecache'): Promise<void>;
   abortRescan(): Promise<void>;
+  resetConnectionCaches?(): void;
 
   // Transport & Player Controls
   playbackControl(playerId: string, action: PlaybackAction): Promise<void>;
@@ -101,7 +107,14 @@ export interface LmsApi {
   queueGenre(playerId: string, genreId: string, cmd?: QueueCommand): Promise<void>;
   queueTrack(playerId: string, trackId: string, cmd?: QueueCommand): Promise<void>;
   queuePlaylist(playerId: string, playlistId: string, cmd?: QueueCommand): Promise<void>;
+  playPlaylistFromTrack(playerId: string, playlistId: string, trackIndex: number): Promise<void>;
   playFavorite(playerId: string, favoriteId: string, cmd?: QueueCommand): Promise<void>;
+  addFavorite(
+    url: string,
+    title: string,
+    options?: { type?: string; icon?: string },
+  ): Promise<void>;
+  deleteFavorite(itemId: string): Promise<void>;
   playFolderItem(
     playerId: string,
     item: MusicFolderItem,
@@ -166,6 +179,12 @@ function toNumber(value: unknown, fallback = 0): number {
 function toOptionalPositiveInt(value: unknown): number | undefined {
   const parsed = Math.floor(toNumber(value, 0));
   return parsed > 0 ? parsed : undefined;
+}
+
+function toOptionalNonNegativeInt(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = Math.floor(toNumber(value, Number.NaN));
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
 function toOptionalPositiveNumber(value: unknown): number | undefined {
@@ -324,6 +343,7 @@ export function buildXmlBrowserBrowseCommand(
     const spec = options.actionSpec;
     const mergedParams: Record<string, string | number> = {
       ...(spec.params ?? {}),
+      ...(options.commonParams ?? {}),
       ...(options.itemParams ?? {}),
     };
 
@@ -361,13 +381,15 @@ export function buildXmlBrowserBrowseCommand(
   if (searchTerm) {
     command.push(`search:${searchTerm}`);
   }
-  if (options?.itemParams) {
-    for (const [k, v] of Object.entries(options.itemParams)) {
-      if (k === 'item_id' && options.itemId) continue;
-      if (k === 'search' && searchTerm) continue;
-      if (k === 'want_url') continue;
-      command.push(`${k}:${v}`);
-    }
+  const extraParams = {
+    ...(options?.commonParams ?? {}),
+    ...(options?.itemParams ?? {}),
+  };
+  for (const [k, v] of Object.entries(extraParams)) {
+    if (k === 'item_id' && options?.itemId) continue;
+    if (k === 'search' && searchTerm) continue;
+    if (k === 'want_url') continue;
+    command.push(`${k}:${v}`);
   }
   return command;
 }
@@ -470,14 +492,24 @@ export function buildXmlBrowserActionCommand(
 }
 
 /**
- * Parses LMS `rescanprogress` JSON-RPC responses into structured step progress.
+ * Parses LMS `rescanprogress` JSON-RPC responses into structured step progress,
+ * populating per-step `done`/`total` counters when reported.
  */
 export function parseRescanProgress(raw: RawRecord): RescanProgress {
   const rescanning = toBoolean(raw.rescan);
   const totalTime = toOptionalString(raw.totaltime);
   const steps: RescanStep[] = [];
 
-  const metaKeys = new Set(['rescan', 'totaltime', 'steps', 'fullname', 'info']);
+  const metaKeys = new Set([
+    'rescan',
+    'totaltime',
+    'steps',
+    'fullname',
+    'info',
+    'progressname',
+    'progressdone',
+    'progresstotal',
+  ]);
   const declaredSteps =
     typeof raw.steps === 'string' && raw.steps.trim()
       ? raw.steps
@@ -489,7 +521,13 @@ export function parseRescanProgress(raw: RawRecord): RescanProgress {
   const candidateKeys =
     declaredSteps.length > 0
       ? declaredSteps
-      : Object.keys(raw).filter((k) => !metaKeys.has(k));
+      : Object.keys(raw).filter(
+          (k) => !metaKeys.has(k) && !k.endsWith('_done') && !k.endsWith('_total'),
+        );
+
+  const globalDone = toOptionalNonNegativeInt(raw.progressdone);
+  const globalTotal = toOptionalPositiveInt(raw.progresstotal);
+  const globalName = toOptionalString(raw.progressname)?.toLowerCase();
 
   let activeStep: string | undefined;
   let activePercent: number | undefined;
@@ -501,8 +539,20 @@ export function parseRescanProgress(raw: RawRecord): RescanProgress {
     if (!strVal) continue;
 
     let progress = 0;
+    let done: number | undefined = toOptionalNonNegativeInt(raw[`${key}_done`]);
+    let total: number | undefined = toOptionalPositiveInt(raw[`${key}_total`]);
+
+    const ratioMatch = /^(\d+)\s*\/\s*(\d+)$/.exec(strVal);
     if (strVal.toLowerCase() === 'done') {
       progress = 100;
+    } else if (ratioMatch) {
+      const parsedDone = Number(ratioMatch[1]);
+      const parsedTotal = Number(ratioMatch[2]);
+      if (Number.isFinite(parsedDone) && Number.isFinite(parsedTotal) && parsedTotal > 0) {
+        done = parsedDone;
+        total = parsedTotal;
+        progress = Math.max(0, Math.min(100, Math.round((parsedDone / parsedTotal) * 100)));
+      }
     } else {
       const numeric = Number(strVal.replace(/%$/, ''));
       if (Number.isFinite(numeric)) {
@@ -510,10 +560,28 @@ export function parseRescanProgress(raw: RawRecord): RescanProgress {
       }
     }
 
-    steps.push({ name: key, progress });
+    const stepEntry: RescanStep = {
+      name: key,
+      progress,
+      ...(done !== undefined ? { done } : {}),
+      ...(total !== undefined ? { total } : {}),
+    };
+    steps.push(stepEntry);
+
     if (progress < 100 && activeStep === undefined) {
       activeStep = key;
       activePercent = progress;
+    }
+  }
+
+  // Attach top-level progressdone/progresstotal onto the matching active step if step lacked explicit counts
+  if (globalDone !== undefined && globalTotal !== undefined && steps.length > 0) {
+    const targetStep =
+      (globalName ? steps.find((s) => s.name.toLowerCase() === globalName) : undefined) ??
+      (activeStep ? steps.find((s) => s.name === activeStep) : undefined);
+    if (targetStep && targetStep.done === undefined && targetStep.total === undefined) {
+      targetStep.done = globalDone;
+      targetStep.total = globalTotal;
     }
   }
 
@@ -539,12 +607,19 @@ export function parseRescanProgress(raw: RawRecord): RescanProgress {
 
 export class LiveLmsApi implements LmsApi {
   readonly rpc: LmsJsonRpcClient;
+  private cachedLibraryName: string | null = null;
+  private libraryNameFetched = false;
 
   constructor(clientOrOptions?: LmsJsonRpcClient | JsonRpcClientOptions) {
     this.rpc =
       clientOrOptions instanceof LmsJsonRpcClient
         ? clientOrOptions
         : new LmsJsonRpcClient(clientOrOptions);
+  }
+
+  resetConnectionCaches(): void {
+    this.cachedLibraryName = null;
+    this.libraryNameFetched = false;
   }
 
   // --------------------------------------------------------------------------
@@ -643,10 +718,17 @@ export class LiveLmsApi implements LmsApi {
       toOptionalString(res.libraryname) ??
       '';
 
-    if (!serverName) {
+    if (serverName) {
+      this.cachedLibraryName = serverName;
+      this.libraryNameFetched = true;
+    } else if (this.libraryNameFetched) {
+      serverName = this.cachedLibraryName ?? '';
+    } else {
+      this.libraryNameFetched = true;
       try {
         const prefRes = await this.rpc.request<RawRecord>('', ['pref', 'libraryname', '?'], 2500);
         serverName = toOptionalString(prefRes._p2) ?? '';
+        this.cachedLibraryName = serverName;
       } catch {
         // Optional lookup failure falls back cleanly
       }
@@ -682,10 +764,12 @@ export class LiveLmsApi implements LmsApi {
   async getPlayerStatus(
     playerId: string,
     queueLimit = DEFAULT_QUEUE_WINDOW_SIZE,
+    hintWindowStart = 0,
   ): Promise<PlaybackStatus> {
+    const initialStart = Math.max(0, Math.floor(hintWindowStart));
     const res = await this.rpc.request<RawRecord>(playerId, [
       'status',
-      0,
+      initialStart,
       queueLimit,
       TRACK_TAGS,
     ]);
@@ -705,26 +789,31 @@ export class LiveLmsApi implements LmsApi {
     const playlistCurIndex = Number.isFinite(parsedCurIndex) ? parsedCurIndex : -1;
 
     let rawQueue = getArrayProp(res, 'playlist_loop');
-    let windowStart = 0;
+    let windowStart = initialStart;
 
-    // For large queues (> queueLimit), center the window around playlistCurIndex
-    if (playlistTracks > queueLimit && playlistCurIndex >= 0) {
-      const centeredStart = computeQueueWindowStart(playlistCurIndex, playlistTracks, queueLimit);
-      if (centeredStart > 0) {
-        try {
-          const centeredRes = await this.rpc.request<RawRecord>(
-            playerId,
-            ['status', centeredStart, queueLimit, TRACK_TAGS],
-            5000,
-          );
-          const centeredLoop = getArrayProp(centeredRes, 'playlist_loop');
-          if (centeredLoop.length > 0) {
-            rawQueue = centeredLoop;
-            windowStart = centeredStart;
-          }
-        } catch {
-          // Keep initial 0..queueLimit slice on transient error
+    // Compute desired centered queue window; re-fetch ONLY when initialStart missed it
+    const desiredStart =
+      playlistTracks > queueLimit && playlistCurIndex >= 0
+        ? computeQueueWindowStart(playlistCurIndex, playlistTracks, queueLimit)
+        : 0;
+
+    if (
+      desiredStart !== initialStart &&
+      (playlistTracks > queueLimit || (initialStart > 0 && rawQueue.length === 0 && playlistTracks > 0))
+    ) {
+      try {
+        const centeredRes = await this.rpc.request<RawRecord>(
+          playerId,
+          ['status', desiredStart, queueLimit, TRACK_TAGS],
+          5000,
+        );
+        const centeredLoop = getArrayProp(centeredRes, 'playlist_loop');
+        if (centeredLoop.length > 0 || playlistTracks === 0) {
+          rawQueue = centeredLoop;
+          windowStart = desiredStart;
         }
+      } catch {
+        // Keep initial slice on transient error
       }
     }
 
@@ -760,6 +849,7 @@ export class LiveLmsApi implements LmsApi {
     }
 
     const remoteMeta = isRecord(res.remoteMeta) ? res.remoteMeta : null;
+    const remoteMetaTitle = remoteMeta ? toOptionalString(remoteMeta.title) : undefined;
     const currentStreamTitle = toOptionalString(res.current_title);
 
     if (remoteMeta) {
@@ -778,10 +868,8 @@ export class LiveLmsApi implements LmsApi {
         const mergedDuration = parsedRemote.duration || currentTrack.duration;
         currentTrack = {
           ...currentTrack,
-          title:
-            toOptionalString(remoteMeta.title) ??
-            currentStreamTitle ??
-            currentTrack.title,
+          duration: mergedDuration,
+          title: remoteMetaTitle ?? currentStreamTitle ?? currentTrack.title,
           artist: toOptionalString(remoteMeta.artist) ?? currentTrack.artist,
           album: toOptionalString(remoteMeta.album) ?? currentTrack.album,
           artworkUrl: parsedRemote.artworkUrl ?? currentTrack.artworkUrl,
@@ -806,7 +894,8 @@ export class LiveLmsApi implements LmsApi {
       currentTrack = queue[0];
     }
 
-    if (currentTrack && currentStreamTitle && isRemote) {
+    // Prefer structured remoteMeta.title over combined ICY current_title when both exist
+    if (currentTrack && currentStreamTitle && isRemote && !remoteMetaTitle) {
       currentTrack = {
         ...currentTrack,
         title: currentStreamTitle,
@@ -1161,7 +1250,7 @@ export class LiveLmsApi implements LmsApi {
         id: String(item.id ?? ''),
         name: toOptionalString(item.name) ?? toOptionalString(item.title) ?? 'Favorite',
         type: toOptionalString(item.type) ?? 'unknown',
-        image: rawImage ? buildRelativeArtworkUrl({ artworkUrl: rawImage }) : undefined,
+        image: rawImage ? buildRelativeArtworkUrl({ artworkUrl: rawImage, size: 300 }) : undefined,
         hasItems: toBoolean(item.hasitems ?? 0),
         isAudio: toBoolean(item.isaudio ?? 0),
         url: toOptionalString(item.url),
@@ -1248,11 +1337,13 @@ export class LiveLmsApi implements LmsApi {
     albumId: string,
     trackIndex: number,
   ): Promise<void> {
-    await this.rpc.request(playerId, ['playlistcontrol', 'cmd:load', `album_id:${albumId}`]);
     const safeIdx = Math.max(0, Math.floor(trackIndex));
-    if (safeIdx > 0) {
-      await this.rpc.request(playerId, ['playlist', 'index', safeIdx]);
-    }
+    await this.rpc.request(playerId, [
+      'playlistcontrol',
+      'cmd:load',
+      `album_id:${albumId}`,
+      `play_index:${safeIdx}`,
+    ]);
   }
 
   async queueArtist(playerId: string, artistId: string, cmd: QueueCommand = 'load'): Promise<void> {
@@ -1275,6 +1366,20 @@ export class LiveLmsApi implements LmsApi {
     await this.rpc.request(playerId, ['playlistcontrol', `cmd:${cmd}`, `playlist_id:${playlistId}`]);
   }
 
+  async playPlaylistFromTrack(
+    playerId: string,
+    playlistId: string,
+    trackIndex: number,
+  ): Promise<void> {
+    const safeIdx = Math.max(0, Math.floor(trackIndex));
+    await this.rpc.request(playerId, [
+      'playlistcontrol',
+      'cmd:load',
+      `playlist_id:${playlistId}`,
+      `play_index:${safeIdx}`,
+    ]);
+  }
+
   async playFavorite(
     playerId: string,
     favoriteId: string,
@@ -1287,6 +1392,26 @@ export class LiveLmsApi implements LmsApi {
       favoriteAction,
       `item_id:${favoriteId}`,
     ]);
+  }
+
+  async addFavorite(
+    url: string,
+    title: string,
+    options?: { type?: string; icon?: string },
+  ): Promise<void> {
+    const command: LmsRpcCommand = [
+      'favorites',
+      'add',
+      `url:${url.trim()}`,
+      `title:${title.trim() || url.trim()}`,
+    ];
+    if (options?.type) command.push(`type:${options.type}`);
+    if (options?.icon) command.push(`icon:${options.icon}`);
+    await this.rpc.request('', command);
+  }
+
+  async deleteFavorite(itemId: string): Promise<void> {
+    await this.rpc.request('', ['favorites', 'delete', `item_id:${itemId}`]);
   }
 
   async playFolderItem(
@@ -1406,6 +1531,7 @@ export class LiveLmsApi implements LmsApi {
       useMenuMode: options?.useMenuMode ?? true,
       actionSpec: options?.actionSpec,
       itemParams: options?.itemParams,
+      commonParams: options?.commonParams,
     });
 
     const res = await this.rpc.request<RawRecord>(targetPlayer, command);
@@ -1413,6 +1539,9 @@ export class LiveLmsApi implements LmsApi {
       itemId: options?.itemId,
       searchTerm: options?.searchTerm,
       offset: start,
+      actionSpec: options?.actionSpec,
+      itemParams: options?.itemParams,
+      commonParams: options?.commonParams,
     });
   }
 
@@ -1432,10 +1561,19 @@ export class LiveLmsApi implements LmsApi {
         Array.isArray(res.titles_loop) ||
         Array.isArray(res.albums_loop);
       if (hasLoop) {
+        const spec = item.actions?.go ?? item.baseActions?.go;
+        const itemsParamsKey = spec?.itemsParams ?? 'params';
+        const selectedItemParams =
+          (itemsParamsKey !== 'params'
+            ? item.namedParamSets?.[itemsParamsKey]
+            : item.params) ?? item.params;
         return this.parseXmlBrowserPage(item.cmd, res, {
           itemId: item.kind === 'item' ? item.id : undefined,
           searchTerm,
           offset: 0,
+          actionSpec: spec,
+          itemParams: selectedItemParams,
+          commonParams: item.commonParams,
         });
       }
     }
@@ -1463,7 +1601,14 @@ export class LiveLmsApi implements LmsApi {
   private parseXmlBrowserPage(
     cmd: string,
     res: RawRecord,
-    meta: { itemId?: string; searchTerm?: string; offset: number },
+    meta: {
+      itemId?: string;
+      searchTerm?: string;
+      offset: number;
+      actionSpec?: XmlBrowserActionSpec;
+      itemParams?: Record<string, string | number>;
+      commonParams?: Record<string, string | number>;
+    },
   ): XmlBrowserPage {
     const baseObj = isRecord(res.base) ? res.base : undefined;
     const baseActions = parseXmlBrowserActions(baseObj?.actions);
@@ -1474,145 +1619,246 @@ export class LiveLmsApi implements LmsApi {
 
     const jiveLoop = getArrayProp(res, 'item_loop');
     const classicLoop = getArrayProp(res, 'loop_loop');
-    const source = jiveLoop.length > 0 ? jiveLoop : classicLoop;
-    const isJive = jiveLoop.length > 0;
+    const titlesLoop = getArrayProp(res, 'titles_loop');
+    const albumsLoop = getArrayProp(res, 'albums_loop');
 
-    const items: XmlBrowserItem[] = source.map((raw, idx) => {
-      const rawText =
-        toOptionalString(raw.text) ??
-        toOptionalString(raw.name) ??
-        toOptionalString(raw.title) ??
-        'Item';
+    let items: XmlBrowserItem[];
 
-      const [firstLine, ...restLines] = rawText.split('\n');
-      const name = firstLine.trim() || rawText;
-      const subtitle =
-        restLines.length > 0
-          ? restLines.join(' · ').trim()
-          : toOptionalString(raw.textkey) && raw.textkey !== name[0]
-            ? undefined
-            : toOptionalString(raw.subtitle);
+    if (jiveLoop.length > 0 || classicLoop.length > 0) {
+      const source = jiveLoop.length > 0 ? jiveLoop : classicLoop;
+      const isJive = jiveLoop.length > 0;
 
-      const itemParams = parseScalarParams(raw.params);
-      const commonParams = parseScalarParams(raw.commonParams);
-      const itemActions = parseXmlBrowserActions(raw.actions);
-      const rawType = toOptionalString(raw.type)?.toLowerCase();
-      const style = toOptionalString(raw.style)?.toLowerCase();
-      const goAction = toOptionalString(raw.goAction)?.toLowerCase();
+      items = source.map((raw, idx) => {
+        const rawText =
+          toOptionalString(raw.text) ??
+          toOptionalString(raw.name) ??
+          toOptionalString(raw.title) ??
+          'Item';
 
-      // Capture any custom itemsParams object referenced by item or base actions (e.g. playParams)
-      const namedParamSets: Record<string, Record<string, string | number>> = {};
-      const candidateSpecs = [
-        itemActions?.go,
-        itemActions?.play,
-        itemActions?.add,
-        itemActions?.insert,
-        baseActions?.go,
-        baseActions?.play,
-        baseActions?.add,
-        baseActions?.insert,
-      ];
-      for (const spec of candidateSpecs) {
-        const key = spec?.itemsParams;
-        if (key && key !== 'params' && !(key in namedParamSets)) {
-          const parsedSet = parseScalarParams(raw[key]);
-          if (parsedSet) {
-            namedParamSets[key] = parsedSet;
+        const [firstLine, ...restLines] = rawText.split('\n');
+        const name = firstLine.trim() || rawText;
+        const subtitle =
+          restLines.length > 0
+            ? restLines.join(' · ').trim()
+            : toOptionalString(raw.subtitle) ??
+              toOptionalString(raw.artist) ??
+              toOptionalString(raw.album);
+
+        const itemParams = parseScalarParams(raw.params);
+        const commonParams = parseScalarParams(raw.commonParams);
+        const itemActions = parseXmlBrowserActions(raw.actions);
+        const rawType = toOptionalString(raw.type)?.toLowerCase();
+        const style = toOptionalString(raw.style)?.toLowerCase();
+        const goAction = toOptionalString(raw.goAction)?.toLowerCase();
+
+        // Capture any custom itemsParams object referenced by item or base actions (e.g. playParams)
+        const namedParamSets: Record<string, Record<string, string | number>> = {};
+        const candidateSpecs = [
+          itemActions?.go,
+          itemActions?.play,
+          itemActions?.add,
+          itemActions?.insert,
+          baseActions?.go,
+          baseActions?.play,
+          baseActions?.add,
+          baseActions?.insert,
+        ];
+        for (const spec of candidateSpecs) {
+          const key = spec?.itemsParams;
+          if (key && key !== 'params' && !(key in namedParamSets)) {
+            const parsedSet = parseScalarParams(raw[key]);
+            if (parsedSet) {
+              namedParamSets[key] = parsedSet;
+            }
           }
         }
-      }
 
-      const inputObj = isRecord(raw.input) ? raw.input : undefined;
-      const hasTaggedSearchParam = [
-        itemActions?.go?.params,
-        baseActions?.go?.params,
-        itemParams,
-        commonParams,
-      ].some((bag) => bag && Object.values(bag).some((v) => v === '__TAGGEDINPUT__'));
-      const isSearch =
-        rawType === 'search' || Boolean(inputObj) || hasTaggedSearchParam;
+        const inputObj = isRecord(raw.input) ? raw.input : undefined;
+        const hasTaggedSearchParam = [
+          itemActions?.go?.params,
+          baseActions?.go?.params,
+          itemParams,
+          commonParams,
+        ].some((bag) => bag && Object.values(bag).some((v) => v === '__TAGGEDINPUT__'));
+        const isSearch =
+          rawType === 'search' || Boolean(inputObj) || hasTaggedSearchParam;
 
-      const iconId = toOptionalString(raw['icon-id']) ?? toOptionalString(raw.coverid);
-      const rawIcon =
-        toOptionalString(raw.icon) ??
-        toOptionalString(raw.image) ??
-        (isRecord(raw.window) ? toOptionalString(raw.window.icon) : undefined);
+        const iconId = toOptionalString(raw['icon-id']) ?? toOptionalString(raw.coverid);
+        const rawIcon =
+          toOptionalString(raw.icon) ??
+          toOptionalString(raw.image) ??
+          (isRecord(raw.window) ? toOptionalString(raw.window.icon) : undefined);
 
-      const resolvedIcon = buildRelativeArtworkUrl({
-        coverId: iconId,
-        artworkUrl: rawIcon,
-        size: 256,
+        const resolvedIcon = buildRelativeArtworkUrl({
+          coverId: iconId,
+          artworkUrl: rawIcon,
+          size: 300,
+        });
+
+        const resolvedId =
+          toOptionalString(raw.id) ??
+          (itemParams?.item_id !== undefined ? String(itemParams.item_id) : undefined) ??
+          (commonParams?.item_id !== undefined ? String(commonParams.item_id) : undefined) ??
+          (itemActions?.go?.params?.item_id !== undefined
+            ? String(itemActions.go.params.item_id)
+            : undefined) ??
+          (itemActions?.play?.params?.item_id !== undefined
+            ? String(itemActions.play.params.item_id)
+            : undefined) ??
+          String(meta.offset + idx);
+
+        const presetParams = isRecord(raw.presetParams) ? raw.presetParams : undefined;
+        const url =
+          toOptionalString(raw.url) ?? toOptionalString(presetParams?.favorites_url);
+
+        const rawHasItems = toBoolean(raw.hasitems);
+        const explicitNoItems = raw.hasitems !== undefined && !rawHasItems;
+        const isAudio =
+          goAction === 'play' ||
+          style === 'itemplay' ||
+          toBoolean(raw.isaudio) ||
+          rawType === 'audio' ||
+          rawType === 'playlist' ||
+          Boolean(itemActions?.play) ||
+          Boolean(presetParams?.favorites_url);
+
+        // Do NOT gate hasItems on !isAudio in Jive (menu:1) mode: items with actions.go
+        // or base.actions.go stay browsable even if they also expose play / favorites_url.
+        const isTerminalPlay = goAction === 'play' || style === 'itemplay';
+        const hasItems = isJive
+          ? rawType !== 'text' &&
+            style !== 'itemnoaction' &&
+            !isTerminalPlay &&
+            (rawHasItems ||
+              isSearch ||
+              rawType === 'link' ||
+              rawType === 'opml' ||
+              rawType === 'xmlbrowser' ||
+              Boolean(itemActions?.go) ||
+              (Boolean(baseActions?.go) && !explicitNoItems))
+          : rawHasItems || isSearch || rawType === 'link' || rawType === 'opml';
+
+        const inputPrompt =
+          toOptionalString(inputObj?.title) ??
+          toOptionalString(inputObj?.initialText) ??
+          (isSearch ? `Enter search query for ${name}` : undefined);
+
+        return {
+          id: resolvedId,
+          name,
+          ...(subtitle ? { subtitle } : {}),
+          cmd,
+          kind: 'item',
+          type: rawType,
+          ...(style ? { style } : {}),
+          ...(goAction ? { goAction } : {}),
+          icon: resolvedIcon,
+          hasItems,
+          isAudio,
+          isSearch,
+          ...(inputPrompt ? { inputPrompt } : {}),
+          url,
+          params: itemParams,
+          ...(commonParams ? { commonParams } : {}),
+          ...(Object.keys(namedParamSets).length > 0 ? { namedParamSets } : {}),
+          actions: itemActions,
+          baseActions,
+          nextWindow: toOptionalString(raw.nextWindow),
+          isContextMenu: toBoolean(raw.isContextMenu),
+        };
       });
-
-      const resolvedId =
-        toOptionalString(raw.id) ??
-        (itemParams?.item_id !== undefined ? String(itemParams.item_id) : undefined) ??
-        (commonParams?.item_id !== undefined ? String(commonParams.item_id) : undefined) ??
-        (itemActions?.go?.params?.item_id !== undefined
-          ? String(itemActions.go.params.item_id)
-          : undefined) ??
-        (itemActions?.play?.params?.item_id !== undefined
-          ? String(itemActions.play.params.item_id)
-          : undefined) ??
-        String(meta.offset + idx);
-
-      const presetParams = isRecord(raw.presetParams) ? raw.presetParams : undefined;
-      const url =
-        toOptionalString(raw.url) ?? toOptionalString(presetParams?.favorites_url);
-
-      const rawHasItems = toBoolean(raw.hasitems);
-      const isAudio =
-        goAction === 'play' ||
-        style === 'itemplay' ||
-        (toBoolean(raw.isaudio) && !rawHasItems) ||
-        toBoolean(raw.isaudio) ||
-        rawType === 'audio' ||
-        rawType === 'playlist' ||
-        Boolean(itemActions?.play) ||
-        Boolean(presetParams?.favorites_url);
-
-      const hasItems = isJive
-        ? !isAudio &&
-          rawType !== 'text' &&
-          style !== 'itemnoaction' &&
-          (rawHasItems ||
-            isSearch ||
-            rawType === 'link' ||
-            rawType === 'opml' ||
-            rawType === 'xmlbrowser' ||
-            Boolean(itemActions?.go) ||
-            Boolean(baseActions?.go))
-        : rawHasItems || isSearch || rawType === 'link' || rawType === 'opml';
-
-      const inputPrompt =
-        toOptionalString(inputObj?.title) ??
-        toOptionalString(inputObj?.initialText) ??
-        (isSearch ? `Enter search query for ${name}` : undefined);
-
-      return {
-        id: resolvedId,
-        name,
-        ...(subtitle ? { subtitle } : {}),
-        cmd,
-        kind: 'item',
-        type: rawType,
-        ...(style ? { style } : {}),
-        ...(goAction ? { goAction } : {}),
-        icon: resolvedIcon,
-        hasItems,
-        isAudio,
-        isSearch,
-        ...(inputPrompt ? { inputPrompt } : {}),
-        url,
-        params: itemParams,
-        ...(commonParams ? { commonParams } : {}),
-        ...(Object.keys(namedParamSets).length > 0 ? { namedParamSets } : {}),
-        actions: itemActions,
-        baseActions,
-        nextWindow: toOptionalString(raw.nextWindow),
-        isContextMenu: toBoolean(raw.isContextMenu),
-      };
-    });
+    } else if (titlesLoop.length > 0) {
+      items = titlesLoop.map((raw, idx) => {
+        const trackId =
+          toOptionalString(raw.id) ??
+          toOptionalString(raw.track_id) ??
+          String(meta.offset + idx);
+        const name =
+          toOptionalString(raw.title) ?? toOptionalString(raw.track) ?? 'Unknown Track';
+        const subtitleParts = [
+          toOptionalString(raw.artist) ?? toOptionalString(raw.trackartist),
+          toOptionalString(raw.album),
+        ].filter((part): part is string => Boolean(part));
+        const resolvedIcon = buildRelativeArtworkUrl({
+          coverId: toOptionalString(raw.coverid),
+          artworkTrackId: toOptionalString(raw.artwork_track_id),
+          artworkUrl: toOptionalString(raw.artwork_url),
+          size: 300,
+        });
+        const itemParams: Record<string, string | number> = {
+          ...(parseScalarParams(raw.params) ?? {}),
+          track_id: trackId,
+        };
+        const itemActions: XmlBrowserActions = parseXmlBrowserActions(raw.actions) ?? {
+          play: { cmd: ['playlistcontrol', 'cmd:load'], params: { track_id: trackId } },
+          insert: { cmd: ['playlistcontrol', 'cmd:insert'], params: { track_id: trackId } },
+          add: { cmd: ['playlistcontrol', 'cmd:add'], params: { track_id: trackId } },
+        };
+        return {
+          id: trackId,
+          name,
+          ...(subtitleParts.length > 0 ? { subtitle: subtitleParts.join(' · ') } : {}),
+          cmd,
+          kind: 'item',
+          type: 'audio',
+          style: 'itemplay',
+          icon: resolvedIcon,
+          hasItems: false,
+          isAudio: true,
+          isSearch: false,
+          url: toOptionalString(raw.url),
+          params: itemParams,
+          actions: itemActions,
+          baseActions,
+        };
+      });
+    } else if (albumsLoop.length > 0) {
+      items = albumsLoop.map((raw, idx) => {
+        const albumId = toOptionalString(raw.id) ?? String(meta.offset + idx);
+        const name =
+          toOptionalString(raw.album) ?? toOptionalString(raw.title) ?? 'Unknown Album';
+        const subtitleParts = [
+          toOptionalString(raw.artist),
+          toOptionalPositiveInt(raw.year)?.toString(),
+        ].filter((part): part is string => Boolean(part));
+        const resolvedIcon = buildRelativeArtworkUrl({
+          artworkTrackId: toOptionalString(raw.artwork_track_id),
+          coverId: toOptionalString(raw.coverid),
+          artworkUrl: toOptionalString(raw.artwork_url),
+          size: 300,
+        });
+        const itemParams: Record<string, string | number> = {
+          ...(parseScalarParams(raw.params) ?? {}),
+          album_id: albumId,
+        };
+        const itemActions: XmlBrowserActions = parseXmlBrowserActions(raw.actions) ?? {
+          go: {
+            cmd: ['tracks'],
+            params: { album_id: albumId, tags: 'acdefgiIjKlmnopqrstuvwxzyT', sort: 'tracknum' },
+          },
+          play: { cmd: ['playlistcontrol', 'cmd:load'], params: { album_id: albumId } },
+          insert: { cmd: ['playlistcontrol', 'cmd:insert'], params: { album_id: albumId } },
+          add: { cmd: ['playlistcontrol', 'cmd:add'], params: { album_id: albumId } },
+        };
+        return {
+          id: albumId,
+          name,
+          ...(subtitleParts.length > 0 ? { subtitle: subtitleParts.join(' · ') } : {}),
+          cmd,
+          kind: 'item',
+          type: 'playlist',
+          icon: resolvedIcon,
+          hasItems: true,
+          isAudio: true,
+          isSearch: false,
+          params: itemParams,
+          actions: itemActions,
+          baseActions,
+        };
+      });
+    } else {
+      items = [];
+    }
 
     const total = Math.floor(toNumber(res.count, items.length));
     const offset = Math.floor(toNumber(res.offset, meta.offset));
@@ -1626,6 +1872,9 @@ export class LiveLmsApi implements LmsApi {
       total,
       offset,
       baseActions,
+      ...(meta.actionSpec ? { actionSpec: meta.actionSpec } : {}),
+      ...(meta.itemParams ? { itemParams: meta.itemParams } : {}),
+      ...(meta.commonParams ? { commonParams: meta.commonParams } : {}),
     };
   }
 
@@ -1643,6 +1892,7 @@ export class LiveLmsApi implements LmsApi {
       artworkUrl: buildRelativeArtworkUrl({
         artworkTrackId,
         artworkUrl: rawArtworkUrl,
+        size: 300,
       }),
       trackCount: toOptionalPositiveInt(raw.track_count ?? raw.tracks),
       compilation: raw.compilation !== undefined ? toBoolean(raw.compilation) : undefined,
@@ -1704,6 +1954,7 @@ export class LiveLmsApi implements LmsApi {
         coverId,
         artworkTrackId,
         artworkUrl: rawArtworkUrl,
+        size: 600,
       }),
       bitrate,
       sampleRate,

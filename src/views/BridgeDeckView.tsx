@@ -1,10 +1,12 @@
 import React from 'react';
 import {
+  ArrowUpRight,
   Disc3,
   ListMusic,
   Play,
   Radio,
   SlidersHorizontal,
+  Star,
   Waves,
 } from 'lucide-react';
 import {
@@ -14,13 +16,23 @@ import {
 } from '@/components/lcars';
 import { formatDuration } from '@/lms/seekInterpolation';
 import type { LcarsVisualizerMode } from '@/lms/types';
-import { useLms } from '@/state';
+import { useLms, usePlaybackClock } from '@/state';
 
 export type DeckSectionId = 'bridge' | 'archive' | 'routing' | 'sequence' | 'ops';
 
+export interface ArchiveJumpTarget {
+  kind: 'artist' | 'album';
+  id?: string;
+  name: string;
+  artistName?: string;
+  nonce: number;
+}
+
 export interface BridgeDeckViewProps {
   isSeeking: boolean;
+  suspendCanvas?: boolean;
   onNavigate: (section: DeckSectionId) => void;
+  onJumpToArchive?: (target: ArchiveJumpTarget) => void;
 }
 
 const VIZ_MODES: Array<{ id: LcarsVisualizerMode; label: string }> = [
@@ -29,13 +41,29 @@ const VIZ_MODES: Array<{ id: LcarsVisualizerMode; label: string }> = [
   { id: 'waveform', label: 'WAVE' },
 ];
 
+/**
+ * Isolated 4 Hz timecode pill so `BridgeDeckView` itself never re-renders 4x/sec.
+ */
+const BridgeTimecodeBadge: React.FC<{ duration: number; isLive: boolean }> = ({
+  duration,
+  isLive,
+}) => {
+  const elapsedTime = usePlaybackClock();
+  return (
+    <span className="lcars-mono text-xs font-semibold text-[var(--lcars-gold)]">
+      {formatDuration(elapsedTime)} / {isLive || duration <= 0 ? 'LIVE' : formatDuration(duration)}
+    </span>
+  );
+};
+
 export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
   isSeeking,
+  suspendCanvas = false,
   onNavigate,
+  onJumpToArchive,
 }) => {
   const {
     status,
-    elapsedTime,
     activePlayer,
     activeGroup,
     players,
@@ -43,6 +71,8 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
     updatePreferences,
     jumpToQueueIndex,
     selectPlayer,
+    isFavoriteUrl,
+    toggleFavorite,
     triggerChirp,
   } = useLms();
 
@@ -53,6 +83,8 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
   const muted = Boolean(status?.muted ?? activePlayer?.muted);
 
   const telemetry = currentTrack?.telemetry;
+  const isFavorited = isFavoriteUrl(currentTrack?.url);
+
   const sourceLabel = currentTrack?.remote
     ? currentTrack.remoteTitle || 'SUBSPACE STREAM'
     : currentTrack
@@ -168,9 +200,48 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
                   MAIN BRIDGE AUDIO CONSOLE
                 </h2>
               </div>
-              <span className="lcars-mono text-xs text-[var(--lcars-cyan)]">
-                {telemetry?.summary ?? 'STANDBY // AWAITING SIGNAL'}
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {currentTrack && (
+                  <BridgeTimecodeBadge
+                    duration={duration}
+                    isLive={Boolean(telemetry?.isLiveStream)}
+                  />
+                )}
+                <span className="lcars-mono text-xs text-[var(--lcars-cyan)]">
+                  {telemetry?.summary ?? 'STANDBY // AWAITING SIGNAL'}
+                </span>
+                {currentTrack?.url && (
+                  <button
+                    type="button"
+                    aria-pressed={isFavorited}
+                    aria-label={
+                      isFavorited
+                        ? `Remove ${currentTrack.title} from LMS favorites`
+                        : `Save ${currentTrack.title} to LMS favorites`
+                    }
+                    onClick={() => {
+                      triggerChirp('confirm');
+                      void toggleFavorite({
+                        url: currentTrack.url,
+                        title: currentTrack.artist
+                          ? `${currentTrack.title} — ${currentTrack.artist}`
+                          : currentTrack.title,
+                        type: 'audio',
+                        icon: currentTrack.artworkUrl,
+                      });
+                    }}
+                    className={`lcars-pill inline-flex min-h-[28px] items-center gap-1 px-2.5 text-[11px] font-bold tracking-[0.06em] ${
+                      isFavorited ? 'lcars-pill-gold' : 'lcars-pill-outline'
+                    }`}
+                  >
+                    <Star
+                      className={`h-3.5 w-3.5 ${isFavorited ? 'fill-current' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>{isFavorited ? 'FAV' : 'STAR'}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-5">
@@ -188,7 +259,7 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
                 />
               </div>
 
-              {/* Track Title & Metadata */}
+              {/* Track Title & Actionable Artist/Album Metadata Plates */}
               <div className="flex min-w-0 flex-1 flex-col gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
@@ -223,14 +294,62 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
                   {currentTrack?.title ?? 'BRIDGE AUDIO STANDBY'}
                 </h1>
 
-                <div className="flex flex-col gap-0.5">
-                  <p className="truncate text-base font-semibold text-[var(--lcars-gold)] sm:text-lg">
-                    {currentTrack?.artist ?? 'No active acoustic feed loaded'}
-                  </p>
-                  <p className="truncate text-sm text-[var(--lcars-peach)]">
-                    {currentTrack?.album ??
-                      'Open 47-02 Archive or Subspace Apps to engage playback'}
-                  </p>
+                <div className="flex flex-col items-start gap-1">
+                  {currentTrack?.artist && onJumpToArchive && !currentTrack.remote ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerChirp('nav');
+                        onJumpToArchive({
+                          kind: 'artist',
+                          id: currentTrack.artistId,
+                          name: currentTrack.artist,
+                          nonce: Date.now(),
+                        });
+                      }}
+                      title={`Browse ${currentTrack.artist} in Starfleet Archive`}
+                      className="group inline-flex max-w-full cursor-pointer items-center gap-1 text-left text-base font-semibold text-[var(--lcars-gold)] hover:underline sm:text-lg"
+                    >
+                      <span className="truncate">{currentTrack.artist}</span>
+                      <ArrowUpRight
+                        className="h-4 w-4 shrink-0 opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : (
+                    <p className="max-w-full truncate text-base font-semibold text-[var(--lcars-gold)] sm:text-lg">
+                      {currentTrack?.artist ?? 'No active acoustic feed loaded'}
+                    </p>
+                  )}
+
+                  {currentTrack?.album && onJumpToArchive && !currentTrack.remote ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerChirp('nav');
+                        onJumpToArchive({
+                          kind: 'album',
+                          id: currentTrack.albumId,
+                          name: currentTrack.album,
+                          artistName: currentTrack.artist,
+                          nonce: Date.now(),
+                        });
+                      }}
+                      title={`Open album "${currentTrack.album}" in Starfleet Archive`}
+                      className="group inline-flex max-w-full cursor-pointer items-center gap-1 text-left text-sm text-[var(--lcars-peach)] hover:underline"
+                    >
+                      <span className="truncate">{currentTrack.album}</span>
+                      <ArrowUpRight
+                        className="h-3.5 w-3.5 shrink-0 opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : (
+                    <p className="max-w-full truncate text-sm text-[var(--lcars-peach)]">
+                      {currentTrack?.album ??
+                        'Open 47-02 Archive or Subspace Apps to engage playback'}
+                    </p>
+                  )}
                 </div>
 
                 {/* 8-Capsule Signal Telemetry Matrix */}
@@ -299,7 +418,6 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
 
             <WarpSpectrumCanvas
               mode={mode}
-              elapsedTime={elapsedTime}
               duration={duration}
               volume={volume}
               muted={muted}
@@ -310,6 +428,7 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
               theme={preferences.theme}
               visualizerMode={preferences.visualizerMode}
               motionEffects={preferences.motionEffects}
+              suspended={suspendCanvas}
               variant="deck"
               className="h-40 w-full rounded-xl sm:h-48"
             />
@@ -331,7 +450,7 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
               muted={muted}
               isSeeking={isSeeking}
               theme={preferences.theme}
-              motionEffects={preferences.motionEffects}
+              motionEffects={preferences.motionEffects && !suspendCanvas}
               orientation="vertical"
               className="h-full min-h-[280px] w-full"
             />
@@ -343,7 +462,7 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
               muted={muted}
               isSeeking={isSeeking}
               theme={preferences.theme}
-              motionEffects={preferences.motionEffects}
+              motionEffects={preferences.motionEffects && !suspendCanvas}
               orientation="horizontal"
               className="h-12 w-full"
             />

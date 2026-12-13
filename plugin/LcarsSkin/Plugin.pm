@@ -48,8 +48,6 @@ my $LCARS_BARE_RE        = qr{^/lcars$}i;
 my $LCARS_ASSETS_RE      = qr{^/lcars/assets/(.+)$}i;
 # Fallback for top-level non-HTML skin files (e.g. /lcars/favicon.svg or /lcars/manifest.webmanifest).
 my $LCARS_TOP_ASSET_RE   = qr{^/lcars/([^/]+\.(?:svg|png|ico|webmanifest|json))$}i;
-# Root fallback for font/media assets if LCARS 47 (TNG) is selected as the default LMS skin.
-my $ROOT_STATIC_ASSET_RE = qr{^/assets/(.+\.(?:woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|ico|json|webmanifest|map))$}i;
 
 my %MIME_TYPES = (
 	'html'        => 'text/html; charset=utf-8',
@@ -93,9 +91,9 @@ sub initPlugin {
 	$class->SUPER::initPlugin(@_);
 
 	if (main::WEBUI()) {
-		Slim::Control::Request::executeRequest(undef, [ 'artworkspec', 'add', '300x300_f', 'LCARS 47 Skin (TNG)' ]);
+		Slim::Control::Request::executeRequest(undef, [ 'artworkspec', 'add', '300x300_o', 'LCARS 47 Skin (TNG)' ]);
 		if ($serverprefs->get('precacheHiDPIArtwork')) {
-			Slim::Control::Request::executeRequest(undef, [ 'artworkspec', 'add', '600x600_f', 'LCARS 47 Skin (TNG) (HiDPI)' ]);
+			Slim::Control::Request::executeRequest(undef, [ 'artworkspec', 'add', '600x600_o', 'LCARS 47 Skin (TNG) (HiDPI)' ]);
 		}
 	}
 
@@ -108,11 +106,10 @@ sub webPages {
 	# Redirect /lcars -> /lcars/ while preserving query parameters (e.g. /lcars?demo=1).
 	Slim::Web::Pages->addRawFunction($LCARS_BARE_RE, \&_handleBareRedirect);
 
-	# Serve /lcars/assets/*, top-level /lcars/*.{svg,png,ico,webmanifest,json}, and root /assets/*
-	# with explicit MIME types and binary-safe I/O so fonts and icons never 404.
+	# Serve skin-scoped /lcars/assets/* and top-level /lcars/*.{svg,png,ico,webmanifest,json}
+	# with explicit MIME types and binary-safe I/O without hijacking global /assets/ routes.
 	Slim::Web::Pages->addRawFunction($LCARS_ASSETS_RE, \&_handleLcarsAsset);
 	Slim::Web::Pages->addRawFunction($LCARS_TOP_ASSET_RE, \&_handleLcarsTopAsset);
-	Slim::Web::Pages->addRawFunction($ROOT_STATIC_ASSET_RE, \&_handleRootAsset);
 }
 
 sub _handleBareRedirect {
@@ -156,23 +153,6 @@ sub _handleLcarsTopAsset {
 	my $path = $response->request->uri->path || '';
 	if ($path =~ $LCARS_TOP_ASSET_RE) {
 		_serveStaticFile($httpClient, $response, [ $LCARS_HTML_DIR ], $1, 'public, max-age=3600');
-		return;
-	}
-
-	_sendTextError($httpClient, $response, RC_NOT_FOUND, 'Not Found');
-}
-
-sub _handleRootAsset {
-	my ($httpClient, $response) = @_;
-	return unless $httpClient && $httpClient->connected;
-
-	my $path = $response->request->uri->path || '';
-	if ($path =~ $ROOT_STATIC_ASSET_RE) {
-		my @dirs = (
-			catdir($LCARS_HTML_DIR, 'assets'),
-			catdir($LCARS_HTML_DIR, 'html', 'assets'),
-		);
-		_serveStaticFile($httpClient, $response, \@dirs, $1, 'public, max-age=31536000, immutable');
 		return;
 	}
 

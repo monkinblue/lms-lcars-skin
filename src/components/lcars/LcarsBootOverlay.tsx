@@ -1,40 +1,52 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { LcarsTheme } from '@/lms/types';
+import { playLcarsChirp } from '@/lms/lcarsAudio';
+import type { LcarsChirpKind, LcarsTheme } from '@/lms/types';
 import { getLcarsPalette } from './themePalette';
 
 export interface LcarsBootOverlayProps {
   active: boolean;
   theme: LcarsTheme;
   stardate: string;
+  audioChirps?: boolean;
   onComplete: () => void;
   onDisableFuture?: () => void;
 }
 
 const BOOT_DURATION_MS = 2400;
 
-const BOOT_STAGES = [
-  { code: '47-01', label: 'OPTICAL DATA NETWORK INITIALIZED', delayMs: 120 },
-  { code: '47-02', label: 'ISOLINEAR AUDIO BUFFER VERIFIED', delayMs: 560 },
-  { code: '47-03', label: 'SUBSPACE DECK ROUTING ONLINE', delayMs: 1080 },
-  { code: '47-04', label: 'STARFLEET LCARS 47.4 ENGAGED', delayMs: 1620 },
-] as const;
+const BOOT_STAGES: ReadonlyArray<{
+  code: string;
+  label: string;
+  delayMs: number;
+  chirp: LcarsChirpKind;
+}> = [
+  { code: '47-01', label: 'OPTICAL DATA NETWORK INITIALIZED', delayMs: 120, chirp: 'tap' },
+  { code: '47-02', label: 'ISOLINEAR AUDIO BUFFER VERIFIED', delayMs: 560, chirp: 'nav' },
+  { code: '47-03', label: 'SUBSPACE DECK ROUTING ONLINE', delayMs: 1080, chirp: 'nav' },
+  { code: '47-04', label: 'STARFLEET LCARS 47.4 ENGAGED', delayMs: 1620, chirp: 'engage' },
+];
 
 export const LcarsBootOverlay: React.FC<LcarsBootOverlayProps> = ({
   active,
   theme,
   stardate,
+  audioChirps = false,
   onComplete,
   onDisableFuture,
 }) => {
   const palette = getLcarsPalette(theme);
   const [stageIndex, setStageIndex] = useState(0);
   const completedRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+  const audioChirpsRef = useRef(audioChirps);
+  audioChirpsRef.current = audioChirps;
 
   const finishOnce = useCallback(() => {
     if (completedRef.current) return;
     completedRef.current = true;
-    onComplete();
-  }, [onComplete]);
+    onCompleteRef.current();
+  }, []);
 
   useEffect(() => {
     if (!active) {
@@ -50,6 +62,9 @@ export const LcarsBootOverlay: React.FC<LcarsBootOverlayProps> = ({
     BOOT_STAGES.forEach((stage, idx) => {
       const id = window.setTimeout(() => {
         setStageIndex(idx + 1);
+        if (audioChirpsRef.current) {
+          playLcarsChirp(stage.chirp, true);
+        }
       }, stage.delayMs);
       timers.push(id);
     });
@@ -90,7 +105,7 @@ export const LcarsBootOverlay: React.FC<LcarsBootOverlayProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex h-[100dvh] w-full flex-col justify-between overflow-hidden bg-black p-3 text-[var(--lcars-text)] sm:p-6"
+      className="lcars-safe-overlay fixed inset-0 z-50 flex h-[100dvh] w-full flex-col justify-between overflow-hidden bg-black text-[var(--lcars-text)]"
       data-theme={theme}
       role="status"
       aria-live="polite"

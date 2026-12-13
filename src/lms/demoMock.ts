@@ -36,26 +36,8 @@ import type {
   XmlBrowserPage,
 } from './types';
 
-/**
- * Checks whether `?demo=1` or `?demo=true` is explicitly present in a query string.
- * Default skin behavior is ALWAYS live same-origin `/jsonrpc.js` unless explicitly opted in.
- */
-export function isDemoQueryParamEnabled(search?: string): boolean {
-  const query =
-    search !== undefined
-      ? search
-      : typeof window !== 'undefined'
-        ? window.location.search
-        : '';
-  if (!query) return false;
-  try {
-    const params = new URLSearchParams(query);
-    const val = params.get('demo')?.trim().toLowerCase();
-    return val === '1' || val === 'true' || val === 'yes';
-  } catch {
-    return false;
-  }
-}
+import { DEMO_INITIAL_PLAYER_ID } from './queryParams';
+export { DEMO_INITIAL_PLAYER_ID, isDemoQueryParamEnabled } from './queryParams';
 
 // ----------------------------------------------------------------------------
 // Bespoke Okuda Geometric LCARS Album & Subspace Relay SVGs (Zero External URLs)
@@ -751,8 +733,6 @@ function normId(id: string): string {
   return id.trim().toLowerCase();
 }
 
-export const DEMO_INITIAL_PLAYER_ID = '02:17:01:0d:00:01';
-
 /**
  * Fully interactive offline USS Enterprise NCC-1701-D Simulation Core implementing `LmsApi`.
  * Activated ONLY when explicitly requested via `?demo=1` or user toggle; live same-origin
@@ -760,6 +740,63 @@ export const DEMO_INITIAL_PLAYER_ID = '02:17:01:0d:00:01';
  */
 export class DemoLmsApi implements LmsApi {
   private readonly states = new Map<string, DemoPlayerState>();
+  private rootFavorites: Favorite[] = [
+    {
+      id: 'fav-folder-1',
+      name: 'Subspace Lossless Relays',
+      type: 'link',
+      image: COVERS.subspaceCyan,
+      hasItems: true,
+      isAudio: false,
+    },
+    {
+      id: 'fav-2',
+      name: 'Star Trek: TNG Main Title Suite (24/192) — Jerry Goldsmith',
+      type: 'playlist',
+      image: COVERS.tngSuite,
+      hasItems: false,
+      isAudio: true,
+      url: 'file:///lcars/archive/alb-1/trk-101.flc',
+    },
+    {
+      id: 'fav-3',
+      name: 'The Inner Light (Main Flute Theme) — Jay Chattaway',
+      type: 'audio',
+      image: COVERS.innerLight,
+      hasItems: false,
+      isAudio: true,
+      url: 'file:///lcars/archive/alb-2/trk-201.flc',
+    },
+  ];
+  private folder1Favorites: Favorite[] = [
+    {
+      id: 'fav-1.1',
+      name: 'Radio Paradise — Main Mix (FLAC)',
+      type: 'audio',
+      image: COVERS.subspaceGold,
+      hasItems: false,
+      isAudio: true,
+      url: 'https://stream.radioparadise.com/flac',
+    },
+    {
+      id: 'fav-1.2',
+      name: 'Radio Paradise — Mellow Mix (FLAC)',
+      type: 'audio',
+      image: COVERS.subspaceGold,
+      hasItems: false,
+      isAudio: true,
+      url: 'https://stream.radioparadise.com/mellow-flac',
+    },
+    {
+      id: 'fav-1.3',
+      name: 'Starfleet Subspace Beacon 47 (Jazz Relay)',
+      type: 'audio',
+      image: COVERS.subspaceCyan,
+      hasItems: false,
+      isAudio: true,
+      url: 'https://subspace.starfleet.example/relay47',
+    },
+  ];
   private playlists: DemoPlaylistRecord[] = [
     {
       id: 'pl-1',
@@ -1428,63 +1465,36 @@ export class DemoLmsApi implements LmsApi {
 
   async getFavorites(itemId?: string): Promise<Favorite[]> {
     if (itemId === 'fav-folder-1') {
-      return [
-        {
-          id: 'fav-1.1',
-          name: 'Radio Paradise — Main Mix (FLAC)',
-          type: 'audio',
-          image: COVERS.subspaceGold,
-          hasItems: false,
-          isAudio: true,
-          url: 'https://stream.radioparadise.com/flac',
-        },
-        {
-          id: 'fav-1.2',
-          name: 'Radio Paradise — Mellow Mix (FLAC)',
-          type: 'audio',
-          image: COVERS.subspaceGold,
-          hasItems: false,
-          isAudio: true,
-          url: 'https://stream.radioparadise.com/mellow-flac',
-        },
-        {
-          id: 'fav-1.3',
-          name: 'Starfleet Subspace Beacon 47 (Jazz Relay)',
-          type: 'audio',
-          image: COVERS.subspaceCyan,
-          hasItems: false,
-          isAudio: true,
-          url: 'https://subspace.starfleet.example/relay47',
-        },
-      ];
+      return this.folder1Favorites.map((f) => ({ ...f }));
     }
+    return this.rootFavorites.map((f) => ({ ...f }));
+  }
 
-    return [
-      {
-        id: 'fav-folder-1',
-        name: 'Subspace Lossless Relays',
-        type: 'link',
-        image: COVERS.subspaceCyan,
-        hasItems: true,
-        isAudio: false,
-      },
-      {
-        id: 'fav-2',
-        name: 'Star Trek: TNG Main Title Suite (24/192) — Jerry Goldsmith',
-        type: 'playlist',
-        image: COVERS.tngSuite,
-        hasItems: false,
-        isAudio: true,
-      },
-      {
-        id: 'fav-3',
-        name: 'The Inner Light (Main Flute Theme) — Jay Chattaway',
-        type: 'audio',
-        image: COVERS.innerLight,
-        hasItems: false,
-        isAudio: true,
-      },
-    ];
+  async addFavorite(
+    url: string,
+    title: string,
+    options?: { type?: string; icon?: string },
+  ): Promise<void> {
+    const cleanUrl = url.trim();
+    if (!cleanUrl) return;
+    const exists = [...this.rootFavorites, ...this.folder1Favorites].some(
+      (f) => f.url?.toLowerCase() === cleanUrl.toLowerCase(),
+    );
+    if (exists) return;
+    this.rootFavorites.push({
+      id: `fav-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: title.trim() || cleanUrl,
+      type: options?.type ?? 'audio',
+      image: options?.icon ?? COVERS.subspaceGold,
+      hasItems: false,
+      isAudio: true,
+      url: cleanUrl,
+    });
+  }
+
+  async deleteFavorite(itemId: string): Promise<void> {
+    this.rootFavorites = this.rootFavorites.filter((f) => f.id !== itemId);
+    this.folder1Favorites = this.folder1Favorites.filter((f) => f.id !== itemId);
   }
 
   async getMusicFolder(folderId?: string): Promise<MusicFolderItem[]> {
@@ -1602,6 +1612,15 @@ export class DemoLmsApi implements LmsApi {
   ): Promise<void> {
     const tracks = await this.getPlaylistTracks(playlistId);
     this.applyQueueTracks(playerId, tracks, cmd, 0);
+  }
+
+  async playPlaylistFromTrack(
+    playerId: string,
+    playlistId: string,
+    trackIndex: number,
+  ): Promise<void> {
+    const tracks = await this.getPlaylistTracks(playlistId);
+    this.applyQueueTracks(playerId, tracks, 'load', trackIndex);
   }
 
   async playFavorite(
@@ -1908,6 +1927,7 @@ export class DemoLmsApi implements LmsApi {
           hasItems: false,
           isAudio: true,
           isSearch: false,
+          url: 'https://stream.radioparadise.com/flac',
         },
         {
           id: 'rp-mellow',
@@ -1921,6 +1941,7 @@ export class DemoLmsApi implements LmsApi {
           hasItems: false,
           isAudio: true,
           isSearch: false,
+          url: 'https://stream.radioparadise.com/mellow-flac',
         },
         {
           id: 'rp-rock',
@@ -1934,6 +1955,7 @@ export class DemoLmsApi implements LmsApi {
           hasItems: false,
           isAudio: true,
           isSearch: false,
+          url: 'https://stream.radioparadise.com/rock-flac',
         },
         {
           id: 'rp-global',
@@ -1947,6 +1969,7 @@ export class DemoLmsApi implements LmsApi {
           hasItems: false,
           isAudio: true,
           isSearch: false,
+          url: 'https://stream.radioparadise.com/global-flac',
         },
       ];
 
@@ -2215,6 +2238,7 @@ export class DemoLmsApi implements LmsApi {
       command: parsed.command,
       result,
       durationMs: Math.max(1, Date.now() - startedAt),
+      ...(parsed.warning ? { warning: parsed.warning } : {}),
     };
   }
 

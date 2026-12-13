@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ConnectionBanner,
   LcarsHeaderControls,
@@ -20,6 +20,7 @@ import {
   DeckRoutingView,
   EngineeringOpsView,
   SequenceQueueView,
+  type ArchiveJumpTarget,
   type DeckSectionId,
 } from '@/views';
 
@@ -75,6 +76,8 @@ const NAV_SECTIONS: NavSectionSpec[] = [
   },
 ];
 
+const KEYBOARD_SEEK_DEBOUNCE_MS = 220;
+
 export const App: React.FC = () => {
   const {
     connectionStatus,
@@ -82,24 +85,32 @@ export const App: React.FC = () => {
     activePlayer,
     activeGroup,
     status,
-    elapsedTime,
+    getElapsedTime,
     rescanProgress,
     preferences,
     updatePreferences,
     playbackControl,
     seek,
     setMute,
+    setGroupMute,
     screensaverActive,
     engageScreensaver,
     dismissScreensaver,
+    setBootOverlayActive,
     triggerChirp,
   } = useLms();
 
   const [section, setSection] = useState<DeckSectionId>('bridge');
+  const [archiveJump, setArchiveJump] = useState<ArchiveJumpTarget | null>(null);
   const [stardate, setStardate] = useState<string>(() => computeTngStardate());
   const [bootActive, setBootActive] = useState<boolean>(() => preferences.bootSequence);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [isSeeking, setIsSeeking] = useState<boolean>(false);
+
+  // Sync boot overlay flag into LmsContext so screensaver never auto-engages over boot
+  useEffect(() => {
+    setBootOverlayActive(bootActive);
+  }, [bootActive, setBootOverlayActive]);
 
   // Live TNG Stardate clock (refreshed every 30 seconds)
   useEffect(() => {
@@ -116,11 +127,50 @@ export const App: React.FC = () => {
     [triggerChirp],
   );
 
-  // Guarded global keyboard shortcuts
+  const handleJumpToArchive = useCallback((target: ArchiveJumpTarget) => {
+    setArchiveJump(target);
+    setSection('archive');
+  }, []);
+
+  const handleConsumeArchiveJump = useCallback(() => {
+    setArchiveJump(null);
+  }, []);
+
+  // Debounced keyboard ArrowLeft/ArrowRight seek accumulator
+  const kbSeekTargetRef = useRef<number | null>(null);
+  const kbSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (kbSeekTimerRef.current) {
+        clearTimeout(kbSeekTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Latest values ref so global keydown listener NEVER rebinds 4x/sec
+  const keyStateRef = useRef({
+    bootActive,
+    screensaverActive,
+    settingsOpen,
+    hasPlayer: Boolean(activePlayer),
+    duration: status?.duration ?? 0,
+    activeGroup,
+  });
+  keyStateRef.current = {
+    bootActive,
+    screensaverActive,
+    settingsOpen,
+    hasPlayer: Boolean(activePlayer),
+    duration: status?.duration ?? 0,
+    activeGroup,
+  };
+
+  // Guarded global keyboard shortcuts (bound once per callback stability, zero 4 Hz rebind!)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const ks = keyStateRef.current;
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (bootActive || screensaverActive || settingsOpen) return;
+      if (ks.bootActive || ks.screensaverActive || ks.settingsOpen) return;
       if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) {
         return;
       }
@@ -137,7 +187,8 @@ export const App: React.FC = () => {
       }
 
       if (e.code === 'Space' || e.key === ' ') {
-        if (tag === 'BUTTON' || tag === 'A') return;
+        if (target?.closest('button, a, summary, [role="button"], [role="tab"]')) return;
+        if (!ks.hasPlayer || e.repeat) return;
         e.preventDefault();
         triggerChirp('engage');
         void playbackControl('toggle');
@@ -145,56 +196,80 @@ export const App: React.FC = () => {
       }
 
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        const dur = status?.duration ?? 0;
-        if (dur <= 0) return;
+        if (target?.closest('[role="tab"]')) return;
+        if (!ks.hasPlayer || ks.duration <= 0) return;
         e.preventDefault();
         const delta = e.key === 'ArrowRight' ? 10 : -10;
-        const nextSec = Math.max(0, Math.min(dur, elapsedTime + delta));
+        const base = kbSeekTargetRef.current ?? getElapsedTime();
+        const nextSec = Math.max(0, Math.min(ks.duration, base + delta));
+        kbSeekTargetRef.current = nextSec;
         triggerChirp('tap');
-        void seek(nextSec);
+        if (kbSeekTimerRef.current) {
+          clearTimeout(kbSeekTimerRef.current);
+        }
+        kbSeekTimerRef.current = setTimeout(() => {
+          kbSeekTimerRef.current = null;
+          const committed = kbSeekTargetRef.current;
+          kbSeekTargetRef.current = null;
+          if (committed !== null) {
+            void seek(committed);
+          }
+        }, KEYBOARD_SEEK_DEBOUNCE_MS);
         return;
       }
 
       const lower = e.key.toLowerCase();
       if (lower === 'm') {
+        if (!ks.hasPlayer || e.repeat) return;
         e.preventDefault();
         triggerChirp('tap');
-        void setMute('toggle');
+        if (ks.activeGroup?.isGroup) {
+          void setGroupMute(
+            ks.activeGroup.members.map((m) => m.id),
+            !ks.activeGroup.allMuted,
+          );
+        } else {
+          void setMute('toggle');
+        }
         return;
       }
 
       if (lower === 's') {
+        if (e.repeat) return;
         e.preventDefault();
         triggerChirp('engage');
         engageScreensaver();
         return;
       }
 
-      const numMatch = NAV_SECTIONS.find((item) => item.shortcut === e.key);
-      if (numMatch) {
-        e.preventDefault();
-        handleSelectSection(numMatch.id);
+      if (!e.repeat) {
+        const numMatch = NAV_SECTIONS.find((item) => item.shortcut === e.key);
+        if (numMatch) {
+          e.preventDefault();
+          handleSelectSection(numMatch.id);
+        }
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    bootActive,
-    screensaverActive,
-    settingsOpen,
-    status?.duration,
-    elapsedTime,
+    getElapsedTime,
     playbackControl,
     seek,
     setMute,
+    setGroupMute,
     engageScreensaver,
     handleSelectSection,
     triggerChirp,
   ]);
 
   const alertState: 'normal' | 'amber' | 'red' = useMemo(() => {
-    if (preferences.theme === 'redalert' || connectionStatus === 'error') {
+    if (
+      preferences.theme === 'redalert' ||
+      connectionStatus === 'error' ||
+      connectionStatus === 'auth_error'
+    ) {
       return 'red';
     }
     if (connectionStatus === 'disconnected' || Boolean(rescanProgress?.rescanning)) {
@@ -248,6 +323,7 @@ export const App: React.FC = () => {
         theme={preferences.theme}
         consoleFrame={preferences.consoleFrame}
         motionEffects={preferences.motionEffects}
+        suspendCascade={screensaverActive}
         alertState={alertState}
         stardate={stardate}
         topTitle="LCARS 47 // AUDIO DECK"
@@ -261,7 +337,7 @@ export const App: React.FC = () => {
         sidebarTelemetry={sidebarTelemetry}
         footerSlot={<LcarsTransportDeck onScrubStateChange={setIsSeeking} />}
       >
-        {/* Compact 5-Column Mobile Navigation Strip (< md) — fits 390px cleanly with zero clipping */}
+        {/* Compact 5-Column Mobile Navigation Strip (< md) */}
         <nav
           aria-label="LCARS Compact Sections"
           className="mb-2 grid shrink-0 grid-cols-5 gap-1 md:hidden"
@@ -292,9 +368,19 @@ export const App: React.FC = () => {
 
           <div className="min-w-0 flex-1">
             {section === 'bridge' && (
-              <BridgeDeckView isSeeking={isSeeking} onNavigate={handleSelectSection} />
+              <BridgeDeckView
+                isSeeking={isSeeking}
+                suspendCanvas={screensaverActive}
+                onNavigate={handleSelectSection}
+                onJumpToArchive={handleJumpToArchive}
+              />
             )}
-            {section === 'archive' && <ArchiveVaultView />}
+            {section === 'archive' && (
+              <ArchiveVaultView
+                jumpTarget={archiveJump}
+                onConsumeJumpTarget={handleConsumeArchiveJump}
+              />
+            )}
             {section === 'routing' && <DeckRoutingView />}
             {section === 'sequence' && <SequenceQueueView />}
             {section === 'ops' && <EngineeringOpsView />}
@@ -314,6 +400,7 @@ export const App: React.FC = () => {
         active={bootActive}
         theme={preferences.theme}
         stardate={stardate}
+        audioChirps={preferences.audioChirps}
         onComplete={() => setBootActive(false)}
         onDisableFuture={() => {
           updatePreferences({ bootSequence: false });

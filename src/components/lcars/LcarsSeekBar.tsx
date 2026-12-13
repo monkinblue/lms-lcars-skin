@@ -6,10 +6,13 @@ import {
 } from '@/lms/seekInterpolation';
 import type { LcarsTheme } from '@/lms/types';
 
+const KEYBOARD_SEEK_DEBOUNCE_MS = 220;
+
 export interface LcarsSeekBarProps {
   elapsedTime: number;
   duration: number;
   disabled?: boolean;
+  hasSignal?: boolean;
   theme: LcarsTheme;
   onSeekCommit: (seconds: number) => void;
   onScrubChange?: (isScrubbing: boolean, previewSeconds: number) => void;
@@ -20,6 +23,7 @@ export const LcarsSeekBar: React.FC<LcarsSeekBarProps> = ({
   elapsedTime,
   duration,
   disabled = false,
+  hasSignal = true,
   theme,
   onSeekCommit,
   onScrubChange,
@@ -31,14 +35,24 @@ export const LcarsSeekBar: React.FC<LcarsSeekBarProps> = ({
   const clampedElapsed =
     safeDuration > 0 ? Math.min(safeDuration, safeElapsed) : safeElapsed;
 
-  const isStandby = disabled && safeDuration <= 0;
-  const isLiveStream = !disabled && safeDuration <= 0;
+  const isStandby = disabled || (!hasSignal && safeDuration <= 0);
+  const isLiveStream = !disabled && hasSignal && safeDuration <= 0;
   const effectiveDisabled = disabled || safeDuration <= 0;
 
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [previewSec, setPreviewSec] = useState(clampedElapsed);
   const pointerActiveRef = useRef(false);
   const previewRef = useRef(clampedElapsed);
+  const kbSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearKbSeekTimer = useCallback(() => {
+    if (kbSeekTimerRef.current) {
+      clearTimeout(kbSeekTimerRef.current);
+      kbSeekTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearKbSeekTimer, [clearKbSeekTimer]);
 
   useEffect(() => {
     if (!isScrubbing) {
@@ -57,7 +71,7 @@ export const LcarsSeekBar: React.FC<LcarsSeekBarProps> = ({
   }, [onScrubChange, onSeekCommit]);
 
   useEffect(() => {
-    if (!isScrubbing || typeof window === 'undefined') return;
+    if (!isScrubbing || !pointerActiveRef.current || typeof window === 'undefined') return;
     const handleGlobalUp = () => commitScrub();
     window.addEventListener('pointerup', handleGlobalUp);
     window.addEventListener('pointercancel', handleGlobalUp);
@@ -83,6 +97,7 @@ export const LcarsSeekBar: React.FC<LcarsSeekBarProps> = ({
 
   const handlePointerDown = () => {
     if (effectiveDisabled) return;
+    clearKbSeekTimer();
     pointerActiveRef.current = true;
     setIsScrubbing(true);
   };
@@ -96,9 +111,17 @@ export const LcarsSeekBar: React.FC<LcarsSeekBarProps> = ({
     if (pointerActiveRef.current) {
       onScrubChange?.(true, nextVal);
     } else {
-      // Keyboard step or programmatic change: commit immediately
-      onScrubChange?.(false, nextVal);
-      onSeekCommit(nextVal);
+      // 220ms keyboard seek debounce (batches rapid ArrowLeft/ArrowRight presses into 1 RPC)
+      setIsScrubbing(true);
+      onScrubChange?.(true, nextVal);
+      clearKbSeekTimer();
+      kbSeekTimerRef.current = setTimeout(() => {
+        kbSeekTimerRef.current = null;
+        setIsScrubbing(false);
+        const committed = previewRef.current;
+        onScrubChange?.(false, committed);
+        onSeekCommit(committed);
+      }, KEYBOARD_SEEK_DEBOUNCE_MS);
     }
   };
 
@@ -184,14 +207,17 @@ export const LcarsSeekBar: React.FC<LcarsSeekBarProps> = ({
         )}
       </div>
 
-      {/* Right LCARS Rounded Remaining / LIVE Cap */}
+      {/* Right LCARS Rounded Remaining / Glowing LIVE Cap */}
       <span
-        className="lcars-mono flex h-7 min-w-[3.8rem] shrink-0 items-center justify-center rounded-r-full px-2.5 text-xs font-semibold"
+        className={`lcars-mono flex h-7 min-w-[3.8rem] shrink-0 items-center justify-center rounded-r-full px-2.5 text-xs font-semibold ${
+          isLiveStream ? 'lcars-pulse-soft' : ''
+        }`}
         style={{
           backgroundColor: isLiveStream
             ? 'var(--lcars-cyan)'
             : 'var(--lcars-lavender)',
           color: 'var(--lcars-ink)',
+          boxShadow: isLiveStream ? '0 0 12px var(--lcars-glow-cyan)' : undefined,
         }}
         aria-hidden="true"
       >

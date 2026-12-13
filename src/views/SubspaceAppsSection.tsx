@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   FolderOpen,
@@ -8,6 +8,7 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Star,
 } from 'lucide-react';
 import { LcarsArtwork } from '@/components/lcars';
 import type { XmlBrowserItem, XmlBrowserPage } from '@/lms/types';
@@ -21,10 +22,11 @@ interface CrumbEntry {
 export const SubspaceAppsSection: React.FC = () => {
   const {
     isDemoMode,
-    activePlayerId,
     getAppsAndRadios,
     browseXmlBrowser,
     executeXmlBrowserAction,
+    isFavoriteUrl,
+    toggleFavorite,
     triggerChirp,
   } = useLms();
 
@@ -35,55 +37,78 @@ export const SubspaceAppsSection: React.FC = () => {
   const [searchInputs, setSearchInputs] = useState<Record<string, string>>({});
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
 
+  // Stale-request sequence guard prevents out-of-order responses overwriting newer views
+  const reqSeqRef = useRef<number>(0);
+
   const loadRootApps = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const items = await getAppsAndRadios();
-      setRootApps(items);
+      if (seq === reqSeqRef.current) {
+        setRootApps(items);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (seq === reqSeqRef.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [getAppsAndRadios]);
 
+  // Only reset breadcrumb stack when data source mode changes — NEVER wipe on activePlayerId switch!
   useEffect(() => {
     setCrumbs([]);
     void loadRootApps();
-  }, [loadRootApps, isDemoMode, activePlayerId]);
+  }, [loadRootApps, isDemoMode]);
 
   const activeCrumb = crumbs.length > 0 ? crumbs[crumbs.length - 1] : null;
   const activePage = activeCrumb?.page ?? null;
 
   const handleOpenRootApp = async (app: XmlBrowserItem) => {
+    const seq = ++reqSeqRef.current;
     triggerChirp('nav');
     setLoading(true);
     setError(null);
     try {
       const page = await browseXmlBrowser(app.cmd, { start: 0, limit: 100 });
-      setCrumbs([{ label: app.name, page }]);
+      if (seq === reqSeqRef.current) {
+        setCrumbs([{ label: app.name, page }]);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (seq === reqSeqRef.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleOpenItem = async (item: XmlBrowserItem, searchTerm?: string) => {
+    const seq = ++reqSeqRef.current;
     triggerChirp('nav');
     setLoading(true);
     setError(null);
     try {
       const nextPage = await executeXmlBrowserAction(item, 'go', searchTerm);
-      if (nextPage) {
+      if (seq === reqSeqRef.current && nextPage) {
         const label = searchTerm ? `${item.name}: "${searchTerm}"` : item.name;
         setCrumbs((prev) => [...prev, { label, page: nextPage }]);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (seq === reqSeqRef.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -92,6 +117,7 @@ export const SubspaceAppsSection: React.FC = () => {
     action: 'play' | 'insert' | 'add',
   ) => {
     triggerChirp(action === 'play' ? 'engage' : 'tap');
+    setError(null);
     try {
       await executeXmlBrowserAction(item, action);
     } catch (err) {
@@ -103,15 +129,22 @@ export const SubspaceAppsSection: React.FC = () => {
     if (!activePage || loadingMore) return;
     const nextOffset = activePage.items.length;
     if (nextOffset >= activePage.total) return;
+    const seq = ++reqSeqRef.current;
     triggerChirp('tap');
     setLoadingMore(true);
+    setError(null);
     try {
+      // Replay exact Jive actionSpec + itemParams + commonParams on pagination
       const more = await browseXmlBrowser(activePage.cmd, {
         itemId: activePage.itemId,
         searchTerm: activePage.searchTerm,
+        actionSpec: activePage.actionSpec,
+        itemParams: activePage.itemParams,
+        commonParams: activePage.commonParams,
         start: nextOffset,
         limit: 100,
       });
+      if (seq !== reqSeqRef.current) return;
       setCrumbs((prev) => {
         if (prev.length === 0) return prev;
         const copy = [...prev];
@@ -127,10 +160,58 @@ export const SubspaceAppsSection: React.FC = () => {
         return copy;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (seq === reqSeqRef.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoadingMore(false);
+      if (seq === reqSeqRef.current) {
+        setLoadingMore(false);
+      }
     }
+  };
+
+  const handleRefresh = () => {
+    triggerChirp('tap');
+    if (crumbs.length === 0) {
+      void loadRootApps();
+      return;
+    }
+    if (!activePage) return;
+    const seq = ++reqSeqRef.current;
+    setLoading(true);
+    setError(null);
+    // Replay exact Jive actionSpec + itemParams + commonParams on refresh
+    void browseXmlBrowser(activePage.cmd, {
+      itemId: activePage.itemId,
+      searchTerm: activePage.searchTerm,
+      actionSpec: activePage.actionSpec,
+      itemParams: activePage.itemParams,
+      commonParams: activePage.commonParams,
+      start: 0,
+      limit: 100,
+    })
+      .then((refreshed) => {
+        if (seq !== reqSeqRef.current) return;
+        setCrumbs((prev) => {
+          if (prev.length === 0) return prev;
+          const copy = [...prev];
+          copy[copy.length - 1] = {
+            ...copy[copy.length - 1],
+            page: refreshed,
+          };
+          return copy;
+        });
+      })
+      .catch((err) => {
+        if (seq === reqSeqRef.current) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (seq === reqSeqRef.current) {
+          setLoading(false);
+        }
+      });
   };
 
   return (
@@ -141,8 +222,10 @@ export const SubspaceAppsSection: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              reqSeqRef.current += 1;
               triggerChirp('nav');
               setCrumbs([]);
+              setError(null);
             }}
             className={`lcars-pill min-h-[28px] px-3 text-[11px] font-bold tracking-[0.08em] ${
               crumbs.length === 0 ? 'lcars-pill-cyan' : 'lcars-pill-outline'
@@ -161,8 +244,10 @@ export const SubspaceAppsSection: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    reqSeqRef.current += 1;
                     triggerChirp('nav');
                     setCrumbs((prev) => prev.slice(0, index + 1));
+                    setError(null);
                   }}
                   className={`lcars-pill min-h-[28px] max-w-[210px] truncate px-3 text-[11px] font-bold tracking-[0.06em] ${
                     isLast ? 'lcars-pill-gold' : 'lcars-pill-outline'
@@ -177,33 +262,7 @@ export const SubspaceAppsSection: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => {
-            triggerChirp('tap');
-            if (crumbs.length === 0) {
-              void loadRootApps();
-            } else if (activePage) {
-              setLoading(true);
-              void browseXmlBrowser(activePage.cmd, {
-                itemId: activePage.itemId,
-                searchTerm: activePage.searchTerm,
-                start: 0,
-                limit: 100,
-              })
-                .then((refreshed) => {
-                  setCrumbs((prev) => {
-                    if (prev.length === 0) return prev;
-                    const copy = [...prev];
-                    copy[copy.length - 1] = {
-                      ...copy[copy.length - 1],
-                      page: refreshed,
-                    };
-                    return copy;
-                  });
-                })
-                .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-                .finally(() => setLoading(false));
-            }
-          }}
+          onClick={handleRefresh}
           className="lcars-pill lcars-pill-outline inline-flex min-h-[28px] items-center gap-1 px-3 text-[11px] font-bold tracking-[0.08em]"
         >
           <RefreshCw className="h-3 w-3" aria-hidden="true" />
@@ -348,6 +407,7 @@ export const SubspaceAppsSection: React.FC = () => {
 
                 const canOpen = item.hasItems && item.goAction !== 'play';
                 const canPlay = item.isAudio || item.goAction === 'play' || Boolean(item.actions?.play);
+                const isFav = isFavoriteUrl(item.url);
 
                 return (
                   <div
@@ -387,7 +447,35 @@ export const SubspaceAppsSection: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {item.url && (
+                        <button
+                          type="button"
+                          aria-pressed={isFav}
+                          aria-label={
+                            isFav
+                              ? `Remove ${item.name} from favorites`
+                              : `Save ${item.name} to favorites`
+                          }
+                          onClick={() => {
+                            triggerChirp('confirm');
+                            void toggleFavorite({
+                              url: item.url,
+                              title: item.name,
+                              type: item.type || 'audio',
+                              icon: item.icon,
+                            });
+                          }}
+                          className={`lcars-pill inline-flex min-h-[32px] items-center justify-center px-2.5 ${
+                            isFav ? 'lcars-pill-gold' : 'lcars-pill-outline'
+                          }`}
+                        >
+                          <Star
+                            className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      )}
                       {canPlay && (
                         <>
                           <button

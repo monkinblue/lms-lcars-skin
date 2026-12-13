@@ -112,9 +112,13 @@ export function buildSyncGroups(
     const followers = ranked.slice(1).sort((a, b) => a.name.localeCompare(b.name));
     const members = [leader, ...followers];
 
-    const avgVol = Math.round(
-      members.reduce((sum, m) => sum + (m.muted ? 0 : m.volume), 0) / members.length,
-    );
+    const unmutedMembers = members.filter((m) => !m.muted);
+    const avgVol =
+      unmutedMembers.length > 0
+        ? Math.round(
+            unmutedMembers.reduce((sum, m) => sum + m.volume, 0) / unmutedMembers.length,
+          )
+        : 0;
     const allMuted = members.every((m) => m.muted || m.volume === 0);
     const isPlaying = members.some((m) => m.isPlaying || m.mode === 'play');
     const anyPowerOn = members.some((m) => m.power);
@@ -201,10 +205,14 @@ export function planToggleSyncMember(
 }
 
 /**
- * Plans switching the sync group leader to `newLeaderId` so every member of the existing group
- * joins `newLeaderId`'s playback/queue (`[newLeaderId, ['sync', memberId]]`).
- * Because LMS adopts the first player's playlist/playback when syncing, unsyncing other members
- * first and re-syncing them onto `newLeaderId` cleanly promotes `newLeaderId`.
+ * Plans switching the sync group leader to `newLeaderId` while ALWAYS preserving
+ * active synchronized playback without destructively unsyncing & stopping active
+ * group members.
+ *
+ * - Members already synced with `newLeaderId` remain synced undisturbed (`toUnsync: []`).
+ * - Only connected followers NOT yet synced with `newLeaderId` are added to `toSync`.
+ * - If `newLeaderId` is currently synced with an unrelated group (zero overlap with
+ *   requested `followers`), only `newLeaderId` detaches from that unrelated group first.
  */
 export function planLeaderSwitch(
   players: Player[],
@@ -243,22 +251,24 @@ export function planLeaderSwitch(
     }
   }
 
-  // If newLeader is currently synced to someone else, detach it first so its own queue leads
   const currentLeaderGroup = getSyncedMemberIds(players, newLeader.id);
+  const currentLeaderGroupNorms = new Set(Array.from(currentLeaderGroup).map(normId));
+  const sharesActiveGroup = followers.some((f) => currentLeaderGroupNorms.has(normId(f.id)));
+
+  // Never destructively unsync active group members sharing synchronized playback.
+  // Only detach newLeader if it belongs to a completely unrelated sync group.
   const toUnsync: string[] = [];
-  if (currentLeaderGroup.size > 1) {
+  if (currentLeaderGroup.size > 1 && !sharesActiveGroup) {
     toUnsync.push(newLeader.id);
-    for (const f of followers) {
-      if (Array.from(currentLeaderGroup).some((id) => normId(id) === normId(f.id))) {
-        toUnsync.push(f.id);
-      }
-    }
   }
 
-  const toSync = followers.map((f) => ({
-    leaderPlayerId: newLeader.id,
-    joiningPlayerId: f.id,
-  }));
+  // Only sync followers not already in newLeader's active sync group
+  const toSync = followers
+    .filter((f) => !sharesActiveGroup || !currentLeaderGroupNorms.has(normId(f.id)))
+    .map((f) => ({
+      leaderPlayerId: newLeader.id,
+      joiningPlayerId: f.id,
+    }));
 
   return {
     effectiveLeaderId: newLeader.id,
@@ -332,12 +342,22 @@ export function planUngroupAll(players: Player[]): SyncOperationPlan {
 /**
  * Computes proportional individual deck volumes for a Master Group Gain control.
  * Preserves relative volume balance/offsets across zones while remaining monotonic from 0 to 100.
+ * Optionally excludes `mutedIds` so muted rooms stay muted and do not skew scaling.
  */
 export function computeProportionalGroupVolumes(
   baseVolumes: Record<string, number>,
   targetMasterVolume: number,
+  mutedIds?: Iterable<string>,
 ): Record<string, number> {
-  const entries = Object.entries(baseVolumes);
+  const mutedSet = new Set<string>();
+  if (mutedIds) {
+    for (const id of mutedIds) {
+      const normalized = normId(id);
+      if (normalized) mutedSet.add(normalized);
+    }
+  }
+
+  const entries = Object.entries(baseVolumes).filter(([id]) => !mutedSet.has(normId(id)));
   if (entries.length === 0) return {};
 
   const target = Math.max(0, Math.min(100, targetMasterVolume));

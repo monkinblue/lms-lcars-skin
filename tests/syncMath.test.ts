@@ -104,10 +104,35 @@ describe('Multi-Deck Acoustic Sync, Proportional Volume & Deck Presets', () => {
     expect(removePlan.toUnsync).toEqual(['p2']);
     expect(removePlan.toSync).toEqual([]);
 
-    const switchPlan = planLeaderSwitch(players, ['p1', 'p2'], 'p2');
-    expect(switchPlan.effectiveLeaderId).toBe('p2');
-    expect(switchPlan.toUnsync).toContain('p2');
-    expect(switchPlan.toSync).toEqual([{ leaderPlayerId: 'p2', joiningPlayerId: 'p1' }]);
+    // P0 non-destructive leader switch: switching leader between already-synced members
+    // preserves active synchronized playback with ZERO unsync/stop interruptions!
+    const switchInGroup = planLeaderSwitch(players, ['p1', 'p2'], 'p2');
+    expect(switchInGroup.effectiveLeaderId).toBe('p2');
+    expect(switchInGroup.toUnsync).toEqual([]);
+    expect(switchInGroup.toSync).toEqual([]);
+
+    // Switching leader to an unsynced deck pulls followers in cleanly without stopping them first
+    const switchToUnsynced = planLeaderSwitch(players, ['p1', 'p2', 'p3'], 'p3');
+    expect(switchToUnsynced.effectiveLeaderId).toBe('p3');
+    expect(switchToUnsynced.toUnsync).toEqual([]);
+    expect(switchToUnsynced.toSync).toEqual([
+      { leaderPlayerId: 'p3', joiningPlayerId: 'p1' },
+      { leaderPlayerId: 'p3', joiningPlayerId: 'p2' },
+    ]);
+
+    // If newLeader belongs to a completely unrelated sync group, only newLeader detaches
+    const crossGroupPlayers: Player[] = [
+      makePlayer({ id: 'a1', name: 'Deck A1', syncSlaves: ['a2'] }),
+      makePlayer({ id: 'a2', name: 'Deck A2', syncMaster: 'a1' }),
+      makePlayer({ id: 'b1', name: 'Deck B1', syncSlaves: ['b2'] }),
+      makePlayer({ id: 'b2', name: 'Deck B2', syncMaster: 'b1' }),
+    ];
+    const crossSwitch = planLeaderSwitch(crossGroupPlayers, ['a1', 'a2', 'b2'], 'b2');
+    expect(crossSwitch.toUnsync).toEqual(['b2']);
+    expect(crossSwitch.toSync).toEqual([
+      { leaderPlayerId: 'b2', joiningPlayerId: 'a1' },
+      { leaderPlayerId: 'b2', joiningPlayerId: 'a2' },
+    ]);
   });
 
   it('plans Group All and Ungroup All operations cleanly', () => {
@@ -153,6 +178,41 @@ describe('Multi-Deck Acoustic Sync, Proportional Volume & Deck Presets', () => {
       bridge: 40,
       tenForward: 40,
     });
+
+    // Muted members are excluded from proportional scaling & averageVolume
+    const withMuted = computeProportionalGroupVolumes(
+      { bridge: 60, tenForward: 30, readyRoom: 80 },
+      22.5,
+      ['readyRoom'],
+    );
+    expect(withMuted).toEqual({ bridge: 30, tenForward: 15 });
+    expect('readyRoom' in withMuted).toBe(false);
+
+    const mutedClusterPlayers: Player[] = [
+      makePlayer({
+        id: 'm1',
+        name: 'Bridge',
+        volume: 60,
+        muted: false,
+        syncSlaves: ['m2', 'm3'],
+      }),
+      makePlayer({
+        id: 'm2',
+        name: 'Ten Forward',
+        volume: 40,
+        muted: false,
+        syncMaster: 'm1',
+      }),
+      makePlayer({
+        id: 'm3',
+        name: 'Ready Room',
+        volume: 100,
+        muted: true,
+        syncMaster: 'm1',
+      }),
+    ];
+    const mutedGroups = buildSyncGroups(mutedClusterPlayers, 'm1');
+    expect(mutedGroups[0].averageVolume).toBe(50);
   });
 
   it('captures and applies deck presets with leader-first sync ordering and offline tracking', () => {

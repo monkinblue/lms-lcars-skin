@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -27,6 +27,7 @@ export const SequenceQueueView: React.FC = () => {
     clearQueue,
     saveQueueAsPlaylist,
     loadQueueSlice,
+    pushLog,
     triggerChirp,
   } = useLms();
 
@@ -35,11 +36,14 @@ export const SequenceQueueView: React.FC = () => {
     tracks: Track[];
   } | null>(null);
   const [sliceLoading, setSliceLoading] = useState<boolean>(false);
+  const [isMutating, setIsMutating] = useState<boolean>(false);
   const [playlistName, setPlaylistName] = useState<string>('');
   const [confirmPurgeOpen, setConfirmPurgeOpen] = useState<boolean>(false);
+  const sliceSeqRef = useRef<number>(0);
 
   // Reset manual slice whenever active player changes
   useEffect(() => {
+    sliceSeqRef.current += 1;
     setManualSlice(null);
   }, [activePlayer?.id]);
 
@@ -49,19 +53,61 @@ export const SequenceQueueView: React.FC = () => {
   const displayedTracks = manualSlice ? manualSlice.tracks : (status?.queue ?? []);
   const rangeEnd = Math.min(totalTracks, activeStart + displayedTracks.length);
 
+  // Auto-clamp stale manual slice if the queue shrank below the viewed window
+  useEffect(() => {
+    if (!manualSlice) return;
+    if (totalTracks <= 0 || totalTracks <= SLICE_SIZE) {
+      setManualSlice(null);
+      return;
+    }
+    if (manualSlice.start >= totalTracks) {
+      const clampedStart = Math.max(0, Math.floor((totalTracks - 1) / SLICE_SIZE) * SLICE_SIZE);
+      const seq = ++sliceSeqRef.current;
+      setSliceLoading(true);
+      void loadQueueSlice(clampedStart, SLICE_SIZE)
+        .then((tracks) => {
+          if (seq === sliceSeqRef.current) {
+            setManualSlice({ start: clampedStart, tracks });
+          }
+        })
+        .catch(() => {
+          if (seq === sliceSeqRef.current) {
+            setManualSlice(null);
+          }
+        })
+        .finally(() => {
+          if (seq === sliceSeqRef.current) {
+            setSliceLoading(false);
+          }
+        });
+    }
+  }, [totalTracks, manualSlice, loadQueueSlice]);
+
   const handleLoadSlice = async (targetStart: number) => {
     const clampedStart = Math.max(0, Math.min(Math.max(0, totalTracks - 1), targetStart));
+    const seq = ++sliceSeqRef.current;
     triggerChirp('nav');
     setSliceLoading(true);
     try {
       const tracks = await loadQueueSlice(clampedStart, SLICE_SIZE);
-      setManualSlice({ start: clampedStart, tracks });
+      if (seq === sliceSeqRef.current) {
+        setManualSlice({ start: clampedStart, tracks });
+      }
+    } catch (err) {
+      pushLog(
+        'error',
+        'QUEUE',
+        `Failed loading sequence slice: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
-      setSliceLoading(false);
+      if (seq === sliceSeqRef.current) {
+        setSliceLoading(false);
+      }
     }
   };
 
   const handleCenterActive = () => {
+    sliceSeqRef.current += 1;
     triggerChirp('nav');
     setManualSlice(null);
   };
@@ -69,17 +115,42 @@ export const SequenceQueueView: React.FC = () => {
   const handleSavePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = playlistName.trim();
-    if (!cleaned) return;
+    if (!cleaned || isMutating) return;
     triggerChirp('confirm');
-    await saveQueueAsPlaylist(cleaned);
-    setPlaylistName('');
+    setIsMutating(true);
+    try {
+      await saveQueueAsPlaylist(cleaned);
+      setPlaylistName('');
+    } finally {
+      setIsMutating(false);
+    }
   };
 
+  // Serialized mutation lock prevents rapid clicks from shifting/deleting wrong indices
   const handleQueueMutation = async (fn: () => Promise<void>) => {
-    await fn();
-    if (manualSlice) {
-      const refreshed = await loadQueueSlice(manualSlice.start, SLICE_SIZE);
-      setManualSlice({ start: manualSlice.start, tracks: refreshed });
+    if (isMutating) return;
+    setIsMutating(true);
+    try {
+      await fn();
+      if (manualSlice) {
+        const seq = ++sliceSeqRef.current;
+        const refreshed = await loadQueueSlice(manualSlice.start, SLICE_SIZE);
+        if (seq === sliceSeqRef.current) {
+          if (refreshed.length === 0 && manualSlice.start > 0) {
+            setManualSlice(null);
+          } else {
+            setManualSlice({ start: manualSlice.start, tracks: refreshed });
+          }
+        }
+      }
+    } catch (err) {
+      pushLog(
+        'error',
+        'QUEUE',
+        `Sequence update failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setIsMutating(false);
     }
   };
 
@@ -110,7 +181,7 @@ export const SequenceQueueView: React.FC = () => {
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              disabled={sliceLoading || activeStart <= 0}
+              disabled={sliceLoading || isMutating || activeStart <= 0}
               onClick={() => void handleLoadSlice(Math.max(0, activeStart - SLICE_SIZE))}
               className="lcars-pill lcars-pill-outline inline-flex min-h-[34px] items-center gap-1 px-3 text-xs font-bold"
             >
@@ -120,7 +191,7 @@ export const SequenceQueueView: React.FC = () => {
 
             <button
               type="button"
-              disabled={sliceLoading || totalTracks === 0}
+              disabled={sliceLoading || isMutating || totalTracks === 0}
               onClick={handleCenterActive}
               className={`lcars-pill inline-flex min-h-[34px] items-center gap-1 px-3 text-xs font-bold ${
                 !manualSlice ? 'lcars-pill-cyan' : 'lcars-pill-outline'
@@ -132,7 +203,7 @@ export const SequenceQueueView: React.FC = () => {
 
             <button
               type="button"
-              disabled={sliceLoading || activeStart + SLICE_SIZE >= totalTracks}
+              disabled={sliceLoading || isMutating || activeStart + SLICE_SIZE >= totalTracks}
               onClick={() => void handleLoadSlice(activeStart + SLICE_SIZE)}
               className="lcars-pill lcars-pill-outline inline-flex min-h-[34px] items-center gap-1 px-3 text-xs font-bold"
             >
@@ -142,7 +213,7 @@ export const SequenceQueueView: React.FC = () => {
 
             <button
               type="button"
-              disabled={totalTracks === 0}
+              disabled={totalTracks === 0 || isMutating}
               onClick={() => {
                 triggerChirp('tap');
                 setConfirmPurgeOpen(true);
@@ -170,7 +241,7 @@ export const SequenceQueueView: React.FC = () => {
           />
           <button
             type="submit"
-            disabled={!playlistName.trim() || totalTracks === 0}
+            disabled={!playlistName.trim() || totalTracks === 0 || isMutating}
             className="lcars-pill lcars-pill-gold inline-flex min-h-[34px] items-center gap-1.5 px-4 text-xs font-bold tracking-[0.08em]"
           >
             <Save className="h-3.5 w-3.5" aria-hidden="true" />
@@ -211,6 +282,7 @@ export const SequenceQueueView: React.FC = () => {
                 >
                   <button
                     type="button"
+                    disabled={isMutating}
                     onClick={() => {
                       triggerChirp('engage');
                       void jumpToQueueIndex(absIndex);
@@ -256,6 +328,7 @@ export const SequenceQueueView: React.FC = () => {
 
                     <button
                       type="button"
+                      disabled={isMutating}
                       aria-label={`Play ${track.title}`}
                       onClick={() => {
                         triggerChirp('engage');
@@ -268,7 +341,7 @@ export const SequenceQueueView: React.FC = () => {
 
                     <button
                       type="button"
-                      disabled={absIndex <= 0}
+                      disabled={isMutating || absIndex <= 0}
                       aria-label={`Move ${track.title} up`}
                       onClick={() => {
                         triggerChirp('tap');
@@ -281,7 +354,7 @@ export const SequenceQueueView: React.FC = () => {
 
                     <button
                       type="button"
-                      disabled={absIndex >= totalTracks - 1}
+                      disabled={isMutating || absIndex >= totalTracks - 1}
                       aria-label={`Move ${track.title} down`}
                       onClick={() => {
                         triggerChirp('tap');
@@ -294,6 +367,7 @@ export const SequenceQueueView: React.FC = () => {
 
                     <button
                       type="button"
+                      disabled={isMutating}
                       aria-label={`Remove ${track.title} from sequence`}
                       onClick={() => {
                         triggerChirp('tap');
@@ -324,7 +398,7 @@ export const SequenceQueueView: React.FC = () => {
         onConfirm={() => {
           setConfirmPurgeOpen(false);
           setManualSlice(null);
-          void clearQueue();
+          void handleQueueMutation(() => clearQueue());
         }}
         onCancel={() => setConfirmPurgeOpen(false)}
       />

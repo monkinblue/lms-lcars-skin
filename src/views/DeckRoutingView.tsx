@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookmarkPlus,
   Crown,
@@ -14,6 +14,8 @@ import { EnterpriseMsdPanel } from '@/components/lcars';
 import type { Player, SyncGroup } from '@/lms/types';
 import { useLms } from '@/state';
 
+const VOLUME_THROTTLE_MS = 85;
+
 interface GroupMasterSliderProps {
   group: SyncGroup;
   onMasterVolume: (baseVolumes: Record<string, number>, target: number) => Promise<void>;
@@ -28,35 +30,113 @@ const GroupMasterSlider: React.FC<GroupMasterSliderProps> = ({
   onChirp,
 }) => {
   const [draggingVal, setDraggingVal] = useState<number | null>(null);
+  const draggingValRef = useRef<number | null>(null);
+  const pointerDraggingRef = useRef<boolean>(false);
   const baseVolsRef = useRef<Record<string, number> | null>(null);
-  const throttleRef = useRef<number>(0);
+  const lastSentAtRef = useRef<number>(0);
+  const pendingValRef = useRef<number | null>(null);
+  const trailingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTrailing = useCallback(() => {
+    if (trailingTimerRef.current) {
+      clearTimeout(trailingTimerRef.current);
+      trailingTimerRef.current = null;
+    }
+    pendingValRef.current = null;
+  }, []);
 
   useEffect(() => {
+    clearTrailing();
+    pointerDraggingRef.current = false;
+    draggingValRef.current = null;
     setDraggingVal(null);
     baseVolsRef.current = null;
-  }, [group.id]);
+  }, [group.id, clearTrailing]);
+
+  useEffect(() => clearTrailing, [clearTrailing]);
 
   const displayed = draggingVal ?? group.averageVolume;
 
-  const ensureSnapshot = () => {
+  const ensureSnapshot = useCallback(() => {
     if (!baseVolsRef.current) {
+      const unmuted = group.members.filter((m) => !m.muted);
+      const targets = unmuted.length > 0 ? unmuted : group.members;
       const snap: Record<string, number> = {};
-      for (const m of group.members) {
+      for (const m of targets) {
         snap[m.id] = m.volume;
       }
       baseVolsRef.current = snap;
     }
-  };
+  }, [group.members]);
 
-  const commit = (val: number, force = false) => {
-    const now = Date.now();
-    if (!force && now - throttleRef.current < 85) return;
-    throttleRef.current = now;
-    ensureSnapshot();
-    if (baseVolsRef.current) {
-      void onMasterVolume(baseVolsRef.current, val);
-    }
-  };
+  const sendNow = useCallback(
+    (val: number) => {
+      lastSentAtRef.current = Date.now();
+      ensureSnapshot();
+      if (baseVolsRef.current) {
+        void onMasterVolume(baseVolsRef.current, val);
+      }
+    },
+    [ensureSnapshot, onMasterVolume],
+  );
+
+  const commit = useCallback(
+    (val: number, force = false) => {
+      if (force) {
+        clearTrailing();
+        sendNow(val);
+        return;
+      }
+      const now = Date.now();
+      const elapsed = now - lastSentAtRef.current;
+      if (elapsed >= VOLUME_THROTTLE_MS) {
+        clearTrailing();
+        sendNow(val);
+        return;
+      }
+      pendingValRef.current = val;
+      if (!trailingTimerRef.current) {
+        trailingTimerRef.current = setTimeout(() => {
+          trailingTimerRef.current = null;
+          const latest = pendingValRef.current;
+          pendingValRef.current = null;
+          if (latest !== null) {
+            sendNow(latest);
+          }
+        }, VOLUME_THROTTLE_MS - elapsed);
+      }
+    },
+    [clearTrailing, sendNow],
+  );
+
+  const finishDrag = useCallback(
+    (explicitVal?: number) => {
+      const finalVal = explicitVal ?? draggingValRef.current;
+      pointerDraggingRef.current = false;
+      draggingValRef.current = null;
+      if (finalVal !== null) {
+        commit(finalVal, true);
+      }
+      setDraggingVal(null);
+      baseVolsRef.current = null;
+    },
+    [commit],
+  );
+
+  useEffect(() => {
+    if (draggingVal === null || typeof window === 'undefined') return;
+    const onGlobalRelease = () => {
+      if (pointerDraggingRef.current) {
+        finishDrag();
+      }
+    };
+    window.addEventListener('pointerup', onGlobalRelease);
+    window.addEventListener('pointercancel', onGlobalRelease);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalRelease);
+      window.removeEventListener('pointercancel', onGlobalRelease);
+    };
+  }, [draggingVal, finishDrag]);
 
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--lcars-gold)]/45 bg-[#0a0f1a] px-3.5 py-2.5">
@@ -104,28 +184,22 @@ const GroupMasterSlider: React.FC<GroupMasterSliderProps> = ({
               '--slider-progress': `${displayed}%`,
             } as React.CSSProperties
           }
-          onPointerDown={() => ensureSnapshot()}
+          onPointerDown={() => {
+            pointerDraggingRef.current = true;
+            ensureSnapshot();
+          }}
           onKeyDown={() => ensureSnapshot()}
           onChange={(e) => {
             const v = Number(e.target.value);
+            draggingValRef.current = v;
             setDraggingVal(v);
             commit(v, false);
           }}
-          onPointerUp={(e) => {
-            commit(Number(e.currentTarget.value), true);
-            setDraggingVal(null);
-            baseVolsRef.current = null;
-          }}
-          onKeyUp={(e) => {
-            commit(Number(e.currentTarget.value), true);
-            setDraggingVal(null);
-            baseVolsRef.current = null;
-          }}
+          onPointerUp={(e) => finishDrag(Number(e.currentTarget.value))}
+          onKeyUp={(e) => finishDrag(Number(e.currentTarget.value))}
           onBlur={(e) => {
-            if (draggingVal !== null) {
-              commit(Number(e.currentTarget.value), true);
-              setDraggingVal(null);
-              baseVolsRef.current = null;
+            if (draggingValRef.current !== null) {
+              finishDrag(Number(e.currentTarget.value));
             }
           }}
           className="lcars-range lcars-range-gold w-full"
@@ -142,16 +216,88 @@ interface DeckVolumeSliderProps {
 
 const DeckVolumeSlider: React.FC<DeckVolumeSliderProps> = ({ deck, onSetVolume }) => {
   const [localVol, setLocalVol] = useState<number | null>(null);
-  const throttleRef = useRef<number>(0);
+  const localVolRef = useRef<number | null>(null);
+  const pointerDraggingRef = useRef<boolean>(false);
+  const lastSentAtRef = useRef<number>(0);
+  const pendingValRef = useRef<number | null>(null);
+  const trailingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTrailing = useCallback(() => {
+    if (trailingTimerRef.current) {
+      clearTimeout(trailingTimerRef.current);
+      trailingTimerRef.current = null;
+    }
+    pendingValRef.current = null;
+  }, []);
+
+  useEffect(() => clearTrailing, [clearTrailing]);
 
   const displayed = localVol ?? deck.volume;
 
-  const commit = (val: number, force = false) => {
-    const now = Date.now();
-    if (!force && now - throttleRef.current < 80) return;
-    throttleRef.current = now;
-    void onSetVolume(val, deck.id);
-  };
+  const sendNow = useCallback(
+    (val: number) => {
+      lastSentAtRef.current = Date.now();
+      void onSetVolume(val, deck.id);
+    },
+    [deck.id, onSetVolume],
+  );
+
+  const commit = useCallback(
+    (val: number, force = false) => {
+      if (force) {
+        clearTrailing();
+        sendNow(val);
+        return;
+      }
+      const now = Date.now();
+      const elapsed = now - lastSentAtRef.current;
+      if (elapsed >= VOLUME_THROTTLE_MS) {
+        clearTrailing();
+        sendNow(val);
+        return;
+      }
+      pendingValRef.current = val;
+      if (!trailingTimerRef.current) {
+        trailingTimerRef.current = setTimeout(() => {
+          trailingTimerRef.current = null;
+          const latest = pendingValRef.current;
+          pendingValRef.current = null;
+          if (latest !== null) {
+            sendNow(latest);
+          }
+        }, VOLUME_THROTTLE_MS - elapsed);
+      }
+    },
+    [clearTrailing, sendNow],
+  );
+
+  const finishDrag = useCallback(
+    (explicitVal?: number) => {
+      const finalVal = explicitVal ?? localVolRef.current;
+      pointerDraggingRef.current = false;
+      localVolRef.current = null;
+      if (finalVal !== null) {
+        commit(finalVal, true);
+      }
+      setLocalVol(null);
+    },
+    [commit],
+  );
+
+  useEffect(() => {
+    if (localVol === null || typeof window === 'undefined') return;
+    const onGlobalRelease = () => {
+      if (pointerDraggingRef.current) {
+        finishDrag();
+      }
+    };
+    window.addEventListener('pointerup', onGlobalRelease);
+    window.addEventListener('pointercancel', onGlobalRelease);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalRelease);
+      window.removeEventListener('pointercancel', onGlobalRelease);
+    };
+  }, [localVol, finishDrag]);
 
   return (
     <div className="min-w-0 flex-1">
@@ -175,23 +321,20 @@ const DeckVolumeSlider: React.FC<DeckVolumeSliderProps> = ({ deck, onSetVolume }
             '--slider-progress': `${displayed}%`,
           } as React.CSSProperties
         }
+        onPointerDown={() => {
+          pointerDraggingRef.current = true;
+        }}
         onChange={(e) => {
           const v = Number(e.target.value);
+          localVolRef.current = v;
           setLocalVol(v);
           commit(v, false);
         }}
-        onPointerUp={(e) => {
-          commit(Number(e.currentTarget.value), true);
-          setLocalVol(null);
-        }}
-        onKeyUp={(e) => {
-          commit(Number(e.currentTarget.value), true);
-          setLocalVol(null);
-        }}
+        onPointerUp={(e) => finishDrag(Number(e.currentTarget.value))}
+        onKeyUp={(e) => finishDrag(Number(e.currentTarget.value))}
         onBlur={(e) => {
-          if (localVol !== null) {
-            commit(Number(e.currentTarget.value), true);
-            setLocalVol(null);
+          if (localVolRef.current !== null) {
+            finishDrag(Number(e.currentTarget.value));
           }
         }}
         className="lcars-range w-full"
@@ -211,6 +354,7 @@ export const DeckRoutingView: React.FC = () => {
     selectPlayer,
     syncRoomToLeader,
     unsyncRoom,
+    toggleRoomSync,
     switchGroupLeader,
     groupAllRooms,
     ungroupAllRooms,
@@ -333,7 +477,7 @@ export const DeckRoutingView: React.FC = () => {
         </div>
       </section>
 
-      {/* Centerpiece Enterprise-D Master Systems Display Cutaway */}
+      {/* Centerpiece Enterprise-D Master Systems Display Cutaway (Interactive Sync Bus) */}
       <section aria-label="USS Enterprise-D Master Systems Display" className="mx-auto w-full max-w-[800px]">
         <EnterpriseMsdPanel
           players={players}
@@ -345,6 +489,23 @@ export const DeckRoutingView: React.FC = () => {
           onSelectPlayer={(playerId) => {
             triggerChirp('tap');
             selectPlayer(playerId);
+          }}
+          onToggleSync={(playerId) => {
+            const inMultiGroup = syncGroups.some(
+              (g) =>
+                g.isGroup &&
+                g.members.some((m) => m.id.toLowerCase() === playerId.toLowerCase()),
+            );
+            if (inMultiGroup) {
+              triggerChirp('tap');
+              void unsyncRoom(playerId);
+            } else {
+              const targetLeader = activePlayerId ?? connectedPlayers[0]?.id;
+              if (targetLeader && targetLeader.toLowerCase() !== playerId.toLowerCase()) {
+                triggerChirp('engage');
+                void toggleRoomSync(targetLeader, playerId);
+              }
+            }
           }}
           className="w-full"
         />

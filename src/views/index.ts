@@ -1,5 +1,10 @@
-export { ArchiveVaultView } from './ArchiveVaultView';
-export { BridgeDeckView, type BridgeDeckViewProps, type DeckSectionId } from './BridgeDeckView';
+export { ArchiveVaultView, type ArchiveVaultViewProps } from './ArchiveVaultView';
+export {
+  BridgeDeckView,
+  type ArchiveJumpTarget,
+  type BridgeDeckViewProps,
+  type DeckSectionId,
+} from './BridgeDeckView';
 export { DeckRoutingView } from './DeckRoutingView';
 export { EngineeringOpsView } from './EngineeringOpsView';
 export { SequenceQueueView } from './SequenceQueueView';

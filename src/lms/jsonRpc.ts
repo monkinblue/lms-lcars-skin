@@ -63,6 +63,7 @@ export interface ParsedCliCommand {
   command: LmsRpcCommand;
   isServerCommand: boolean;
   explicitPlayer: boolean;
+  warning?: string;
 }
 
 export interface ParseCliOptions {
@@ -75,11 +76,12 @@ export interface RawCliExecutionResult {
   command: LmsRpcCommand;
   result: RawRecord;
   durationMs: number;
+  warning?: string;
 }
 
 const DEFAULT_ENDPOINT = '/jsonrpc.js';
 const DEFAULT_TIMEOUT_MS = 8000;
-const DEFAULT_ARTWORK_SIZE = 500;
+const DEFAULT_ARTWORK_SIZE = 600;
 
 const MAC_ADDRESS_RE = /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
 const DASH_MAC_RE = /^(?:[0-9a-f]{2}-){5}[0-9a-f]{2}$/i;
@@ -342,7 +344,10 @@ export function parseCliCommand(
   const firstLower = first.toLowerCase();
 
   // Explicit server prefix: `- <cmd>` or `@server <cmd>`
-  if ((first === '-' || firstLower === '@server' || first === '') && tokens.length >= 2) {
+  if (first === '-' || firstLower === '@server' || first === '') {
+    if (tokens.length < 2) {
+      throw new Error(`Missing command after "${first || '-'}" prefix`);
+    }
     return {
       playerId: '',
       command: tokens.slice(1),
@@ -352,7 +357,10 @@ export function parseCliCommand(
   }
 
   // Explicit active player prefix: `@active <cmd>`
-  if (firstLower === '@active' && tokens.length >= 2) {
+  if (firstLower === '@active') {
+    if (tokens.length < 2) {
+      throw new Error('Missing command after "@active" prefix');
+    }
     if (!activePlayerId) {
       throw new Error('No active player selected for @active command');
     }
@@ -392,8 +400,14 @@ export function parseCliCommand(
     return {
       playerId: activePlayerId,
       command: tokens,
-      isServerCommand: !activePlayerId,
+      isServerCommand: false,
       explicitPlayer: false,
+      ...(!activePlayerId
+        ? {
+            warning:
+              'No active deck selected — player-scoped "favorites playlist" requires a player.',
+          }
+        : {}),
     };
   }
 
@@ -410,8 +424,13 @@ export function parseCliCommand(
   return {
     playerId: activePlayerId,
     command: tokens,
-    isServerCommand: !activePlayerId,
+    isServerCommand: false,
     explicitPlayer: false,
+    ...(!activePlayerId
+      ? {
+          warning: `No active deck selected — "${first}" was sent without a player target (prefix with @server or - for server commands).`,
+        }
+      : {}),
   };
 }
 
@@ -550,6 +569,7 @@ export class LmsJsonRpcClient {
       command: parsed.command,
       result,
       durationMs: Math.max(0, Date.now() - startedAt),
+      ...(parsed.warning ? { warning: parsed.warning } : {}),
     };
   }
 }

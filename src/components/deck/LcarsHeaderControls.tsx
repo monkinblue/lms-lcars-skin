@@ -3,13 +3,22 @@ import {
   Activity,
   Monitor,
   Moon,
+  Palette,
   Radio,
   Settings,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { formatSleepCountdown } from '@/lms/seekInterpolation';
-import { useLms } from '@/state';
+import { playLcarsChirp } from '@/lms/lcarsAudio';
+import type { LcarsTheme } from '@/lms/types';
+import { useLms, useSleepCountdown } from '@/state';
+
+const THEME_CYCLE: readonly LcarsTheme[] = ['tng', 'sovereign', 'redalert'];
+const THEME_BADGE: Record<LcarsTheme, { short: string; label: string; pill: string }> = {
+  tng: { short: 'TNG', label: 'TNG Classic (click to switch to Sovereign)', pill: 'lcars-pill-peach' },
+  sovereign: { short: 'SOV', label: 'Sovereign (click to switch to Red Alert)', pill: 'lcars-pill-blue' },
+  redalert: { short: 'RED', label: 'Red Alert (click to switch to TNG Classic)', pill: 'lcars-pill-red' },
+};
 
 export interface LcarsHeaderControlsProps {
   onOpenSettings: () => void;
@@ -42,7 +51,7 @@ export const LcarsHeaderControls: React.FC<LcarsHeaderControlsProps> = ({
     rescanProgress?.percent !== undefined
       ? Math.round(rescanProgress.percent)
       : undefined;
-  const sleepSec = status?.sleepRemainingSec ?? 0;
+  const sleep = useSleepCountdown(status?.sleepRemainingSec, status?.updatedAt);
 
   const linkMeta = (() => {
     switch (connectionStatus) {
@@ -61,6 +70,11 @@ export const LcarsHeaderControls: React.FC<LcarsHeaderControlsProps> = ({
           label: 'LINKING',
           className: 'lcars-badge lcars-badge-gold',
         };
+      case 'auth_error':
+        return {
+          label: 'AUTH REQ',
+          className: 'lcars-badge lcars-badge-red',
+        };
       default:
         return {
           label: 'OFFLINE',
@@ -69,16 +83,23 @@ export const LcarsHeaderControls: React.FC<LcarsHeaderControlsProps> = ({
     }
   })();
 
+  // Synchronous Web Audio unlock inside user click gesture (iOS Safari safe!)
   const handleToggleChirps = () => {
     const next = !preferences.audioChirps;
     updatePreferences({ audioChirps: next });
     if (next) {
-      // Trigger directly once enabled (state updates async, so allow subtle audible cue via context next click or immediately)
-      setTimeout(() => {
-        triggerChirp('confirm');
-      }, 20);
+      playLcarsChirp('confirm', true);
     }
   };
+
+  const handleCycleTheme = () => {
+    const idx = THEME_CYCLE.indexOf(preferences.theme);
+    const nextTheme = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+    triggerChirp('confirm');
+    updatePreferences({ theme: nextTheme });
+  };
+
+  const themeMeta = THEME_BADGE[preferences.theme] ?? THEME_BADGE.tng;
 
   return (
     <header
@@ -140,21 +161,37 @@ export const LcarsHeaderControls: React.FC<LcarsHeaderControlsProps> = ({
         </button>
       )}
 
-      {/* Live Sleep Timer Countdown Pill */}
-      {sleepSec > 0 && (
+      {/* Live 1 Hz Sleep Timer Countdown Pill (Condition Yellow Pulse in Final 60s) */}
+      {sleep.isActive && (
         <button
           type="button"
           onClick={() => {
             triggerChirp('nav');
             onJumpToOps?.();
           }}
-          className="lcars-pill lcars-pill-lavender inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap px-2.5 text-[11px] font-bold tracking-[0.06em]"
+          className={`lcars-pill inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap px-2.5 text-[11px] font-bold tracking-[0.06em] ${
+            sleep.isFinalMinute
+              ? 'lcars-pill-gold lcars-sleep-pulse'
+              : 'lcars-pill-lavender'
+          }`}
           title="Active sleep standby timer — open Engineering Ops"
         >
           <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="lcars-mono">{formatSleepCountdown(sleepSec)}</span>
+          <span className="lcars-mono">{sleep.tMinusLabel}</span>
         </button>
       )}
+
+      {/* 1-Tap LCARS Illumination Palette Cycle Pill (TNG / SOV / RED) */}
+      <button
+        type="button"
+        onClick={handleCycleTheme}
+        title={`Palette: ${themeMeta.label}`}
+        aria-label={`Cycle LCARS palette (current: ${themeMeta.short})`}
+        className={`lcars-pill inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap px-2.5 text-[11px] font-bold tracking-[0.06em] ${themeMeta.pill}`}
+      >
+        <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>{themeMeta.short}</span>
+      </button>
 
       {/* Quick Audio Chirp Toggle Pill */}
       <button

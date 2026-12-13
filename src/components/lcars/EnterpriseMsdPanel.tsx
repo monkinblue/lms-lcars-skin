@@ -11,6 +11,7 @@ export interface EnterpriseMsdPanelProps {
   motionEffects?: boolean;
   compact?: boolean;
   onSelectPlayer?: (playerId: string) => void;
+  onToggleSync?: (playerId: string) => void;
   className?: string;
 }
 
@@ -108,23 +109,27 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
   motionEffects = true,
   compact = false,
   onSelectPlayer,
+  onToggleSync,
   className = '',
 }) => {
   const glowFilterId = `lcarsMsdGlow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const palette = getLcarsPalette(theme);
   const activeLower = activePlayerId?.toLowerCase() ?? null;
 
-  const { assignments, overflowPlayers, syncedLinks } = useMemo(() => {
+  const { assignments, overflowPlayers, syncedLinks, syncedIdSet } = useMemo(() => {
     const groupLookup = new Map<string, { groupIndex: number; isLeader: boolean }>();
+    const syncedSet = new Set<string>();
     let multiGroupCounter = 0;
     for (const group of syncGroups) {
       if (group.members.length > 1) {
         const gIdx = multiGroupCounter;
         multiGroupCounter += 1;
         for (const member of group.members) {
-          groupLookup.set(member.id.toLowerCase(), {
+          const norm = member.id.toLowerCase();
+          syncedSet.add(norm);
+          groupLookup.set(norm, {
             groupIndex: gIdx,
-            isLeader: member.id.toLowerCase() === group.leader.id.toLowerCase(),
+            isLeader: norm === group.leader.id.toLowerCase(),
           });
         }
       }
@@ -218,6 +223,7 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
       assignments: stationList,
       overflowPlayers: overflow,
       syncedLinks: links,
+      syncedIdSet: syncedSet,
     };
   }, [players, syncGroups]);
 
@@ -230,6 +236,7 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
   );
 
   const warpActive = mode === 'play';
+  const canShowInlineSync = Boolean(onToggleSync && !compact && players.length > 1);
 
   return (
     <section
@@ -290,7 +297,7 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
             </filter>
           </defs>
 
-          {/* Luminous Synced Acoustic Routing Bus Lines */}
+          {/* Luminous Synced Acoustic Routing Bus Lines with Animated Plasma Flow */}
           {syncedLinks.map((link) => (
             <g key={link.key}>
               <line
@@ -299,7 +306,7 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
                 x2={link.x2}
                 y2={link.y2}
                 stroke={link.color}
-                strokeWidth={link.playing ? 3.5 : 2.2}
+                strokeWidth={link.playing ? 3.8 : 2.2}
                 strokeOpacity={0.35}
                 filter={`url(#${glowFilterId})`}
               />
@@ -309,9 +316,12 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
                 x2={link.x2}
                 y2={link.y2}
                 stroke={link.color}
-                strokeWidth={2}
+                strokeWidth={2.2}
                 strokeDasharray={link.playing ? '10 5' : '5 6'}
                 strokeLinecap="round"
+                className={
+                  link.playing && motionEffects ? 'lcars-msd-plasma-flow' : undefined
+                }
               />
             </g>
           ))}
@@ -390,9 +400,7 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
           })}
         </svg>
 
-        {/* Interactive High-Contrast Clickable Station Pills in Clean Perimeter Margins
-         * Hidden on narrow mobile (< sm) in full mode, where a dedicated 2-col deck grid
-         * below the cutaway guarantees 0 overlap and 44px touch targets. */}
+        {/* Interactive High-Contrast Station Callout Pills (Split Select + Inline LINK/ISO Toggle) */}
         {assignments.map(({ station, player, groupIndex, isLeader }) => {
           if (!player) {
             if (compact) return null;
@@ -418,26 +426,17 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
               ? GROUP_BUS_COLORS[groupIndex % GROUP_BUS_COLORS.length]
               : palette.cyan;
 
-          // Short crisp display name so pills never clip on desktop or compact screensaver
-          const shortName =
-            player.name.split('//')[0]?.trim() || player.name;
+          const shortName = player.name.split('//')[0]?.trim() || player.name;
+          const showSyncAction =
+            canShowInlineSync && player.connected && (isSynced || !isActive);
 
           return (
-            <button
+            <div
               key={station.id}
-              type="button"
-              onClick={() => onSelectPlayer?.(player.id)}
-              disabled={!onSelectPlayer}
-              aria-pressed={isActive}
-              aria-label={`Select deck ${player.name}, volume ${Math.round(player.volume)} percent${
-                isLeader ? ', sync master' : ''
-              }${player.isPlaying ? ', playing' : ''}`}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border text-left transition-transform duration-100 focus-visible:z-30 ${
-                onSelectPlayer ? 'cursor-pointer hover:scale-[1.03]' : 'cursor-default'
-              } ${
+              className={`absolute -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border transition-transform duration-100 ${
                 compact
-                  ? 'max-w-[26%] px-1.5 py-0.5'
-                  : 'hidden max-w-[27%] px-2.5 py-1 sm:block sm:px-3'
+                  ? 'flex max-w-[26%] px-1.5 py-0.5'
+                  : 'hidden max-w-[31%] px-2 py-0.5 sm:flex sm:px-2.5 sm:py-1'
               }`}
               style={{
                 left: `${station.pillXPct}%`,
@@ -451,7 +450,18 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
                 zIndex: isActive ? 20 : 10,
               }}
             >
-              <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onSelectPlayer?.(player.id)}
+                disabled={!onSelectPlayer}
+                aria-pressed={isActive}
+                aria-label={`Select deck ${player.name}, volume ${Math.round(player.volume)} percent${
+                  isLeader ? ', sync master' : ''
+                }${player.isPlaying ? ', playing' : ''}`}
+                className={`flex min-w-0 flex-1 items-center gap-1 rounded-full text-left focus-visible:outline-2 ${
+                  onSelectPlayer ? 'cursor-pointer' : 'cursor-default'
+                }`}
+              >
                 <span
                   className={`shrink-0 rounded-full ${compact ? 'h-1.5 w-1.5' : 'h-2 w-2'}`}
                   style={{
@@ -491,24 +501,37 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
                     MASTER
                   </span>
                 )}
-                {!compact && !isLeader && player.isPlaying && (
-                  <span
-                    className="lcars-mono hidden shrink-0 rounded-full px-1.5 py-0.5 text-[8px] font-bold md:inline"
-                    style={{
-                      backgroundColor: isActive ? palette.ink : palette.cyan,
-                      color: isActive ? palette.gold : palette.ink,
-                    }}
-                  >
-                    PLAY
-                  </span>
-                )}
-              </div>
-            </button>
+              </button>
+
+              {showSyncAction && (
+                <button
+                  type="button"
+                  onClick={() => onToggleSync?.(player.id)}
+                  aria-label={
+                    isSynced
+                      ? `Isolate ${player.name} from sync bus`
+                      : `Link ${player.name} to active acoustic bus`
+                  }
+                  title={isSynced ? 'Isolate deck from sync bus' : 'Link deck to active deck'}
+                  className="lcars-mono shrink-0 cursor-pointer rounded-full px-1.5 py-0.5 text-[8px] font-bold tracking-wider transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: isSynced
+                      ? isActive
+                        ? palette.ink
+                        : palette.peach
+                      : palette.cyan,
+                    color: isSynced && isActive ? palette.gold : palette.ink,
+                  }}
+                >
+                  {isSynced ? 'ISO' : 'LINK'}
+                </button>
+              )}
+            </div>
           );
         })}
       </div>
 
-      {/* Narrow Mobile (< sm) Below-Cutaway Station Selector Grid (Zero Overlap / Zero Clipping) */}
+      {/* Narrow Mobile (< sm) Below-Cutaway Station Selector Grid (Zero Overlap / 44px Touch Targets) */}
       {!compact && players.length > 0 && (
         <div className="grid grid-cols-2 gap-1.5 bg-black px-2 pt-2 pb-1 sm:hidden">
           {assignments
@@ -522,68 +545,70 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
                   ? GROUP_BUS_COLORS[groupIndex % GROUP_BUS_COLORS.length]
                   : palette.cyan;
               const shortName = player.name.split('//')[0]?.trim() || player.name;
+              const showSyncAction =
+                canShowInlineSync && player.connected && (isSynced || !isActive);
 
               return (
-                <button
+                <div
                   key={`mobile-${station.id}`}
-                  type="button"
-                  onClick={() => onSelectPlayer?.(player.id)}
-                  disabled={!onSelectPlayer}
-                  aria-pressed={isActive}
-                  className="flex min-h-[2.75rem] min-w-0 flex-col justify-center rounded-xl border px-2.5 py-1.5 text-left"
+                  className="flex min-w-0 flex-col justify-between gap-1 rounded-xl border px-2.5 py-1.5"
                   style={{
                     backgroundColor: isActive ? palette.gold : '#070A12',
                     borderColor: accent,
                     color: isActive ? palette.ink : '#F2F5FA',
                   }}
                 >
-                  <div className="flex min-w-0 items-center justify-between gap-1">
-                    <span className="lcars-display truncate text-xs font-bold">
-                      {shortName}
-                    </span>
-                    <span
-                      className="lcars-mono shrink-0 text-[10px] font-semibold"
-                      style={{ color: isActive ? palette.ink : palette.almond }}
-                    >
-                      {player.muted ? 'MUTE' : `${Math.round(player.volume)}%`}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectPlayer?.(player.id)}
+                    disabled={!onSelectPlayer}
+                    aria-pressed={isActive}
+                    className="flex min-h-[2.25rem] min-w-0 flex-col justify-center text-left"
+                  >
+                    <div className="flex min-w-0 items-center justify-between gap-1">
+                      <span className="lcars-display truncate text-xs font-bold">
+                        {shortName}
+                      </span>
+                      <span
+                        className="lcars-mono shrink-0 text-[10px] font-semibold"
+                        style={{ color: isActive ? palette.ink : palette.almond }}
+                      >
+                        {player.muted ? 'MUTE' : `${Math.round(player.volume)}%`}
+                      </span>
+                    </div>
                     <span
                       className="lcars-mono truncate text-[9px] uppercase"
                       style={{ color: isActive ? palette.ink : palette.muted }}
                     >
                       {station.deckCode}
+                      {isLeader ? ' · MASTER' : player.isPlaying ? ' · PLAY' : ''}
                     </span>
-                    {isLeader ? (
-                      <span
-                        className="lcars-mono shrink-0 rounded-full px-1.5 text-[8px] font-bold"
-                        style={{
-                          backgroundColor: isActive ? palette.ink : palette.peach,
-                          color: isActive ? palette.gold : palette.ink,
-                        }}
-                      >
-                        MASTER
-                      </span>
-                    ) : player.isPlaying ? (
-                      <span
-                        className="lcars-mono shrink-0 rounded-full px-1.5 text-[8px] font-bold"
-                        style={{
-                          backgroundColor: isActive ? palette.ink : palette.cyan,
-                          color: isActive ? palette.gold : palette.ink,
-                        }}
-                      >
-                        PLAY
-                      </span>
-                    ) : null}
-                  </div>
-                </button>
+                  </button>
+
+                  {showSyncAction && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleSync?.(player.id)}
+                      className="lcars-mono lcars-pill-compact-touch mt-0.5 w-full rounded-full py-1 text-center text-[10px] font-bold tracking-wider"
+                      style={{
+                        backgroundColor: isSynced
+                          ? isActive
+                            ? palette.ink
+                            : palette.peach
+                          : palette.cyan,
+                        color: isSynced && isActive ? palette.gold : palette.ink,
+                      }}
+                    >
+                      {isSynced ? 'ISOLATE BUS' : 'LINK TO BUS'}
+                    </button>
+                  )}
+                </div>
               );
             })}
         </div>
       )}
 
-      {/* Bottom Okuda MSD Footer Trim + Overflow Decks (if > 6 players) */}
+      {/* Bottom Okuda MSD Footer Trim + Overflow Decks (Suppressed in compact screensaver mode) */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-black px-2 pt-1 pb-2">
         <div className="flex min-w-0 flex-1 items-center gap-[5px]">
           <span
@@ -606,21 +631,44 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
           />
         </div>
 
-        {overflowPlayers.length > 0 && (
+        {!compact && overflowPlayers.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             {overflowPlayers.map((p) => {
               const isActive = p.id.toLowerCase() === activeLower;
+              const isSynced = syncedIdSet.has(p.id.toLowerCase());
+              const showSyncAction =
+                canShowInlineSync && p.connected && (isSynced || !isActive);
               return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSelectPlayer?.(p.id)}
-                  className={`lcars-pill py-0.5 text-xs ${
-                    isActive ? 'lcars-pill-active' : 'lcars-pill-outline'
-                  }`}
-                >
-                  {p.name} ({Math.round(p.volume)}%)
-                </button>
+                <div key={p.id} className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={!onSelectPlayer}
+                    onClick={() => onSelectPlayer?.(p.id)}
+                    aria-pressed={isActive}
+                    className={`lcars-pill py-0.5 text-xs ${
+                      isActive ? 'lcars-pill-active' : 'lcars-pill-outline'
+                    }`}
+                  >
+                    <span>{p.name}</span>
+                    <span className="lcars-mono text-[10px]">
+                      {p.muted ? 'MUTE' : `${Math.round(p.volume)}%`}
+                    </span>
+                    {isSynced && (
+                      <span className="lcars-badge lcars-badge-cyan">SYNC</span>
+                    )}
+                  </button>
+                  {showSyncAction && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleSync?.(p.id)}
+                      className={`lcars-pill px-2.5 py-0.5 text-[10px] font-bold ${
+                        isSynced ? 'lcars-pill-peach' : 'lcars-pill-cyan'
+                      }`}
+                    >
+                      {isSynced ? 'ISO' : 'LINK'}
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>

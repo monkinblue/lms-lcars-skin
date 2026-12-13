@@ -1,11 +1,12 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { formatSampleRate } from '@/lms/seekInterpolation';
 import type { LcarsTheme, LcarsVisualizerMode, PlaybackMode } from '@/lms/types';
-import { getLcarsPalette, prefersReducedMotion } from './themePalette';
+import { usePlaybackClock } from '@/state/PlaybackClockContext';
+import { getLcarsPalette } from './themePalette';
 
 export interface WarpSpectrumCanvasProps {
   mode: PlaybackMode;
-  elapsedTime: number;
+  elapsedTime?: number;
   duration: number;
   volume: number;
   muted: boolean;
@@ -16,6 +17,7 @@ export interface WarpSpectrumCanvasProps {
   theme: LcarsTheme;
   visualizerMode: LcarsVisualizerMode;
   motionEffects?: boolean;
+  suspended?: boolean;
   variant?: 'deck' | 'screensaver';
   className?: string;
 }
@@ -67,7 +69,7 @@ function drawRoundedRect(
 
 export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
   mode,
-  elapsedTime,
+  elapsedTime: elapsedTimeProp,
   duration,
   volume,
   muted,
@@ -78,11 +80,19 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
   theme,
   visualizerMode,
   motionEffects = true,
+  suspended = false,
   variant = 'deck',
   className = '',
 }) => {
+  const clockElapsed = usePlaybackClock();
+  const elapsedTime = elapsedTimeProp ?? clockElapsed;
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const repaintStaticRef = useRef<(() => void) | null>(null);
+
+  // Memoize track hash once per track change (never per 60 FPS animation frame)
+  const trackSeed = useMemo(() => hashString(trackId ?? 'enterprise-d-47'), [trackId]);
 
   const propsRef = useRef({
     mode,
@@ -90,13 +100,14 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
     duration,
     volume,
     muted,
-    trackId,
+    trackSeed,
     sampleRate,
     bitrate,
     codec,
     theme,
     visualizerMode,
     motionEffects,
+    suspended,
     variant,
   });
   propsRef.current = {
@@ -105,18 +116,21 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
     duration,
     volume,
     muted,
-    trackId,
+    trackSeed,
     sampleRate,
     bitrate,
     codec,
     theme,
     visualizerMode,
     motionEffects,
+    suspended,
     variant,
   };
 
+  // Pre-allocated typed arrays — zero GC churn during 60 FPS rendering
   const levelsRef = useRef<Float32Array>(new Float32Array(BAND_COUNT));
   const peaksRef = useRef<Float32Array>(new Float32Array(BAND_COUNT));
+  const targetsRef = useRef<Float32Array>(new Float32Array(BAND_COUNT));
   const phaseRef = useRef<number>(0);
 
   useEffect(() => {
@@ -131,6 +145,13 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
     let cssW = 0;
     let cssH = 0;
     let dpr = 1;
+
+    // Cache prefers-reduced-motion via matchMedia 'change' event (never polled 60x/sec)
+    const reduceQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    let reducedMotion = reduceQuery?.matches ?? false;
 
     const syncCanvasSize = (): boolean => {
       const nextW = Math.max(1, container.clientWidth);
@@ -158,12 +179,12 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
 
     const computeTargetBands = (simTime: number): Float32Array => {
       const p = propsRef.current;
-      const targets = new Float32Array(BAND_COUNT);
+      const targets = targetsRef.current;
       const isPlaying = p.mode === 'play';
       const gain = p.muted
         ? 0.22
         : 0.34 + (Math.max(0, Math.min(100, p.volume)) / 100) * 0.66;
-      const seed = hashString(p.trackId ?? 'enterprise-d-47');
+      const seed = p.trackSeed;
       const seedPhase = ((seed % 1000) / 1000) * Math.PI * 2;
       const hiResLift = p.sampleRate && p.sampleRate >= 88200 ? 0.12 : 0;
 
@@ -374,8 +395,7 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
         const gain = p.muted
           ? 0.2
           : 0.32 + (Math.max(0, Math.min(100, p.volume)) / 100) * 0.68;
-        const seed = hashString(p.trackId ?? 'enterprise-d-47');
-        const seedOffset = ((seed % 360) / 180) * Math.PI;
+        const seedOffset = ((p.trackSeed % 360) / 180) * Math.PI;
         const samples = Math.min(180, Math.max(64, Math.floor(plotW / 4)));
 
         // Calm carrier centerline in waveform mode or when standby
@@ -496,10 +516,11 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
 
     const shouldAnimate = (): boolean => {
       const p = propsRef.current;
+      if (p.suspended) return false;
       if (!p.motionEffects) return false;
       if (p.mode !== 'play') return false;
       if (typeof document !== 'undefined' && document.hidden) return false;
-      if (prefersReducedMotion()) return false;
+      if (reducedMotion) return false;
       return true;
     };
 
@@ -513,7 +534,9 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
     const tick = (now: number) => {
       if (!shouldAnimate()) {
         stopLoop();
-        paint(0, false);
+        if (!propsRef.current.suspended) {
+          paint(0, false);
+        }
         return;
       }
       const dtSec = Math.min(0.1, Math.max(0.008, (now - lastTimestamp) / 1000));
@@ -524,6 +547,7 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
 
     const startOrPaint = () => {
       stopLoop();
+      if (propsRef.current.suspended) return;
       lastTimestamp = performance.now();
       paint(0, false);
       if (shouldAnimate()) {
@@ -531,10 +555,16 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
       }
     };
 
+    repaintStaticRef.current = () => {
+      if (rafId === null && !propsRef.current.suspended) {
+        paint(0, false);
+      }
+    };
+
     const resizeObserver =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
-            if (syncCanvasSize()) {
+            if (!propsRef.current.suspended && syncCanvasSize()) {
               paint(0, false);
             }
           })
@@ -551,26 +581,39 @@ export const WarpSpectrumCanvas: React.FC<WarpSpectrumCanvasProps> = ({
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    const onReducedMotionChange = (e: MediaQueryListEvent) => {
+      reducedMotion = e.matches;
+      startOrPaint();
+    };
+    reduceQuery?.addEventListener('change', onReducedMotionChange);
+
     startOrPaint();
 
     return () => {
+      repaintStaticRef.current = null;
       stopLoop();
       resizeObserver?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      reduceQuery?.removeEventListener('change', onReducedMotionChange);
     };
   }, [
     mode,
     theme,
     visualizerMode,
     motionEffects,
+    suspended,
     variant,
-    trackId,
+    trackSeed,
     muted,
-    Math.round(volume),
     sampleRate,
     bitrate,
     codec,
   ]);
+
+  // Repaint static/paused canvas on volume change without tearing down RAF/ResizeObserver
+  useEffect(() => {
+    repaintStaticRef.current?.();
+  }, [volume]);
 
   return (
     <div

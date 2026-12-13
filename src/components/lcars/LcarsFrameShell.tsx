@@ -17,6 +17,7 @@ export interface LcarsFrameShellProps {
   theme: LcarsTheme;
   consoleFrame: boolean;
   motionEffects: boolean;
+  suspendCascade?: boolean;
   alertState?: 'normal' | 'amber' | 'red';
   stardate: string;
   topTitle?: string;
@@ -31,6 +32,7 @@ export const LcarsFrameShell: React.FC<LcarsFrameShellProps> = ({
   theme,
   consoleFrame,
   motionEffects,
+  suspendCascade = false,
   alertState = 'normal',
   stardate,
   topTitle = 'LCARS 47 // NCC-1701-D',
@@ -52,23 +54,49 @@ export const LcarsFrameShell: React.FC<LcarsFrameShellProps> = ({
     root.setAttribute('data-motion', motionEffects ? 'on' : 'off');
   }, [theme, consoleFrame, motionEffects]);
 
-  // Subtle slow Okuda numeric telemetry cascade (0.55 Hz, pauses when hidden or static)
+  // Subtle slow Okuda numeric telemetry cascade (pauses when hidden, static, screensaver active, or < md mobile)
   useEffect(() => {
-    if (!motionEffects) return;
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
-    }
+    if (!motionEffects || suspendCascade || typeof window === 'undefined') return;
+
+    const reduceQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    const desktopQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(min-width: 768px)')
+        : null;
+
+    let timerId: number | null = null;
     const intervalMs = sidebarTelemetry?.playing ? 1850 : 3400;
-    const id = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      setCascadeTick((prev) => (prev + 1) % 9999);
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [motionEffects, sidebarTelemetry?.playing]);
+
+    const stop = () => {
+      if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+    };
+
+    const startIfVisible = () => {
+      stop();
+      if (reduceQuery?.matches) return;
+      if (desktopQuery && !desktopQuery.matches) return;
+      timerId = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        setCascadeTick((prev) => (prev + 1) % 9999);
+      }, intervalMs);
+    };
+
+    startIfVisible();
+    reduceQuery?.addEventListener('change', startIfVisible);
+    desktopQuery?.addEventListener('change', startIfVisible);
+
+    return () => {
+      stop();
+      reduceQuery?.removeEventListener('change', startIfVisible);
+      desktopQuery?.removeEventListener('change', startIfVisible);
+    };
+  }, [motionEffects, suspendCascade, sidebarTelemetry?.playing]);
 
   const cascadeCodes = useMemo(() => {
     const seed =

@@ -55,9 +55,21 @@ export default defineConfig({
     target: 'es2022',
     rollupOptions: {
       output: {
-        manualChunks: {
-          react: ['react', 'react-dom'],
-          icons: ['lucide-react'],
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            const norm = id.replace(/\\/g, '/');
+            if (
+              norm.includes('/node_modules/react/') ||
+              norm.includes('/node_modules/react-dom/') ||
+              norm.includes('/node_modules/scheduler/')
+            ) {
+              return 'react-vendor';
+            }
+            if (norm.includes('/node_modules/lucide-react/')) {
+              return 'icons';
+            }
+          }
+          return undefined;
         },
       },
     },

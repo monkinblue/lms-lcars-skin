@@ -118,6 +118,10 @@
  * ============================================================================ */
 
 @layer base {
+  html {
+    scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
   html,
   body,
   #root {
@@ -307,12 +311,6 @@
     box-shadow:
       inset 6px 0 0 #FFFFFF,
       0 0 14px var(--lcars-glow-gold);
-  }
-
-  @media (pointer: coarse) {
-    .lcars-pill {
-      min-height: 2.75rem;
-    }
   }
 
   /* Okuda Panels & Left-Stripe Bracket Cards */
@@ -638,11 +636,18 @@
 
   .lcars-bulkhead-outer {
     background-color: var(--lcars-bg);
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
   }
 
   @media (min-width: 768px) {
     [data-frame="on"] .lcars-bulkhead-outer {
-      padding: 10px;
+      padding-top: max(10px, env(safe-area-inset-top, 0px));
+      padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+      padding-left: max(10px, env(safe-area-inset-left, 0px));
+      padding-right: max(10px, env(safe-area-inset-right, 0px));
       background: radial-gradient(
         120% 90% at 50% 0%,
         #161C27 0%,
@@ -728,6 +733,71 @@
   }
 }
 
+@keyframes lcarsPlasmaFlow {
+  0% {
+    stroke-dashoffset: 30;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes lcarsOledDrift {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0);
+  }
+  25% {
+    transform: translate3d(1.5px, 1px, 0);
+  }
+  50% {
+    transform: translate3d(-1.5px, 1.5px, 0);
+  }
+  75% {
+    transform: translate3d(-1px, -1.5px, 0);
+  }
+}
+
+@keyframes lcarsConditionYellowPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 204, 102, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(255, 204, 102, 0.15), 0 0 14px rgba(255, 204, 102, 0.65);
+  }
+}
+
+/* Unlayered WCAG 2.5.5 44px touch-target guarantee on coarse pointers — overrides
+ * Tailwind min-h-[28px]/min-h-[30px] utilities on touchscreens without affecting mouse users. */
+@media (pointer: coarse) {
+  .lcars-pill,
+  .lcars-spine-pill,
+  .lcars-input {
+    min-height: 2.75rem;
+  }
+
+  .lcars-pill-compact-touch {
+    min-height: 2.25rem;
+  }
+}
+
+.lcars-safe-overlay {
+  padding-top: max(0.625rem, env(safe-area-inset-top, 0px));
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom, 0px));
+  padding-left: max(0.625rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.625rem, env(safe-area-inset-right, 0px));
+}
+
+@media (min-width: 640px) {
+  .lcars-safe-overlay {
+    padding-top: max(1rem, env(safe-area-inset-top, 0px));
+    padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+    padding-left: max(1rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1rem, env(safe-area-inset-right, 0px));
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="off"]) .lcars-pulse-soft {
     animation: lcarsBreath 2.4s ease-in-out infinite;
@@ -743,5 +813,17 @@
 
   :root:not([data-motion="off"]) .lcars-boot-bar {
     animation: lcarsBootReveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  :root:not([data-motion="off"]) .lcars-msd-plasma-flow {
+    animation: lcarsPlasmaFlow 1.4s linear infinite;
+  }
+
+  :root:not([data-motion="off"]) .lcars-oled-drift {
+    animation: lcarsOledDrift 60s ease-in-out infinite;
+  }
+
+  :root:not([data-motion="off"]) .lcars-sleep-pulse {
+    animation: lcarsConditionYellowPulse 1.6s ease-in-out infinite;
   }
 }

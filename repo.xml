@@ -4,11 +4,11 @@
     <title lang="EN">LCARS 47 Skin (TNG) Repository</title>
   </details>
   <plugins>
-    <plugin name="LcarsSkin" version="1.0.0" minTarget="8.0.0" maxTarget="*">
+    <plugin name="LcarsSkin" version="1.1.0" minTarget="8.0.0" maxTarget="*">
       <title lang="EN">LCARS 47 Skin (TNG)</title>
       <desc lang="EN">Star Trek: The Next Generation LCARS 47 mainframe terminal web skin for Lyrion Music Server.</desc>
-      <url>https://github.com/monkinblue/lms-lcars-skin/releases/download/v1.0.0/LcarsSkin-1.0.0.zip</url>
-      <sha>ca7a3b2742c98346a5aebdcccdd1d5f8c85eee21</sha>
+      <url>https://github.com/monkinblue/lms-lcars-skin/releases/download/v1.1.0/LcarsSkin-1.1.0.zip</url>
+      <sha>22abf029108df23e7eaeab371b349f2c018c2bdc</sha>
       <creator>monkinblue</creator>
       <link>https://github.com/monkinblue/lms-lcars-skin</link>
       <category>skin</category>

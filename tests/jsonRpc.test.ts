@@ -83,9 +83,9 @@ describe('LMS JSON-RPC Transport, Artwork URLs & CLI Parser', () => {
     );
   });
 
-  it('builds relative-only LMS artwork URLs with zero hardcoded hosts', () => {
+  it('builds relative-only LMS artwork URLs with zero hardcoded hosts (default 600px)', () => {
     expect(buildRelativeArtworkUrl({ coverId: 'abc123' })).toBe(
-      '/music/abc123/cover_500x500_o',
+      '/music/abc123/cover_600x600_o',
     );
     expect(buildRelativeArtworkUrl({ artworkTrackId: '42', size: 300 })).toBe(
       '/music/42/cover_300x300_o',
@@ -182,6 +182,24 @@ describe('LMS JSON-RPC Transport, Artwork URLs & CLI Parser', () => {
       isServerCommand: false,
       explicitPlayer: true,
     });
+
+    // Reject bare 1-token @server / @active / - prefixes without a command
+    expect(() => parseCliCommand('@server', opts)).toThrow(/missing command/i);
+    expect(() => parseCliCommand('@active', opts)).toThrow(/missing command/i);
+    expect(() => parseCliCommand('-', opts)).toThrow(/missing command/i);
+
+    // 0-player player-scoped command emits warning and marks isServerCommand=false
+    const noPlayerPlay = parseCliCommand('mixer volume +5', { activePlayerId: null });
+    expect(noPlayerPlay.playerId).toBe('');
+    expect(noPlayerPlay.isServerCommand).toBe(false);
+    expect(noPlayerPlay.warning).toMatch(/No active deck selected/i);
+
+    const noPlayerFavPlay = parseCliCommand('favorites playlist play item_id:0', {
+      activePlayerId: null,
+    });
+    expect(noPlayerFavPlay.playerId).toBe('');
+    expect(noPlayerFavPlay.isServerCommand).toBe(false);
+    expect(noPlayerFavPlay.warning).toMatch(/No active deck selected/i);
   });
 
   it('executes raw CLI commands over /jsonrpc.js and measures duration', async () => {

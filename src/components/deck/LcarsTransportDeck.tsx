@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pause,
   Play,
@@ -12,18 +12,46 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { LcarsArtwork, LcarsSeekBar } from '@/components/lcars';
-import { useLms } from '@/state';
+import type { LcarsTheme } from '@/lms/types';
+import { useLms, usePlaybackClock } from '@/state';
+
+const VOLUME_THROTTLE_MS = 85;
 
 export interface LcarsTransportDeckProps {
   onScrubStateChange?: (isScrubbing: boolean) => void;
 }
+
+/**
+ * Isolated 4 Hz playback-clock subscriber so `LcarsTransportDeck` buttons & sliders
+ * do not re-render 4 times per second while playing.
+ */
+const LiveTransportSeekBar: React.FC<{
+  duration: number;
+  disabled: boolean;
+  hasSignal: boolean;
+  theme: LcarsTheme;
+  onSeekCommit: (sec: number) => void;
+  onScrubChange?: (isScrubbing: boolean) => void;
+}> = ({ duration, disabled, hasSignal, theme, onSeekCommit, onScrubChange }) => {
+  const elapsedTime = usePlaybackClock();
+  return (
+    <LcarsSeekBar
+      elapsedTime={elapsedTime}
+      duration={duration}
+      disabled={disabled}
+      hasSignal={hasSignal}
+      theme={theme}
+      onSeekCommit={onSeekCommit}
+      onScrubChange={onScrubChange}
+    />
+  );
+};
 
 export const LcarsTransportDeck: React.FC<LcarsTransportDeckProps> = ({
   onScrubStateChange,
 }) => {
   const {
     status,
-    elapsedTime,
     activePlayer,
     activeGroup,
     preferences,
@@ -51,56 +79,130 @@ export const LcarsTransportDeck: React.FC<LcarsTransportDeckProps> = ({
     : Boolean(status?.muted ?? activePlayer?.muted);
 
   const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
+  const draggingValRef = useRef<number | null>(null);
+  const pointerDraggingRef = useRef<boolean>(false);
   const groupBaseVolumesRef = useRef<Record<string, number> | null>(null);
-  const volumeThrottleRef = useRef<number>(0);
+  const lastSentAtRef = useRef<number>(0);
+  const pendingVolRef = useRef<number | null>(null);
+  const trailingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Clear local drag preview if active player switches
+  const clearTrailingTimer = useCallback(() => {
+    if (trailingTimerRef.current) {
+      clearTimeout(trailingTimerRef.current);
+      trailingTimerRef.current = null;
+    }
+    pendingVolRef.current = null;
+  }, []);
+
+  // Clear local drag preview & trailing timers if active player/group switches
   useEffect(() => {
+    clearTrailingTimer();
+    pointerDraggingRef.current = false;
+    draggingValRef.current = null;
     setDraggingVolume(null);
     groupBaseVolumesRef.current = null;
-  }, [activePlayer?.id, activeGroup?.id]);
+  }, [activePlayer?.id, activeGroup?.id, clearTrailingTimer]);
+
+  useEffect(() => clearTrailingTimer, [clearTrailingTimer]);
 
   const displayedVolume = draggingVolume ?? liveVolume;
   const canControl = Boolean(activePlayer);
   const shuffleMode = status?.shuffle ?? 0;
   const repeatMode = status?.repeat ?? 0;
 
-  const captureBaseVolumes = () => {
+  const captureBaseVolumes = useCallback(() => {
     if (isSyncedGroup && activeGroup && !groupBaseVolumesRef.current) {
+      // Exclude muted members so they stay muted and do not skew proportional scaling
+      const unmuted = activeGroup.members.filter((m) => !m.muted);
+      const targets = unmuted.length > 0 ? unmuted : activeGroup.members;
       const snapshot: Record<string, number> = {};
-      for (const member of activeGroup.members) {
+      for (const member of targets) {
         snapshot[member.id] = member.volume;
       }
       groupBaseVolumesRef.current = snapshot;
     }
-  };
+  }, [isSyncedGroup, activeGroup]);
 
-  const commitVolume = (val: number, force = false) => {
-    const now = Date.now();
-    if (!force && now - volumeThrottleRef.current < 85) {
-      return;
-    }
-    volumeThrottleRef.current = now;
-    if (isSyncedGroup && activeGroup) {
-      captureBaseVolumes();
-      if (groupBaseVolumesRef.current) {
-        void setGroupMasterVolume(groupBaseVolumesRef.current, val);
+  const sendVolumeNow = useCallback(
+    (val: number) => {
+      lastSentAtRef.current = Date.now();
+      if (isSyncedGroup && activeGroup) {
+        captureBaseVolumes();
+        if (groupBaseVolumesRef.current) {
+          void setGroupMasterVolume(groupBaseVolumesRef.current, val);
+        }
+      } else {
+        void setVolume(val);
       }
-    } else {
-      void setVolume(val);
-    }
-  };
+    },
+    [activeGroup, captureBaseVolumes, isSyncedGroup, setGroupMasterVolume, setVolume],
+  );
+
+  const commitVolume = useCallback(
+    (val: number, force = false) => {
+      if (force) {
+        clearTrailingTimer();
+        sendVolumeNow(val);
+        return;
+      }
+      const now = Date.now();
+      const elapsed = now - lastSentAtRef.current;
+      if (elapsed >= VOLUME_THROTTLE_MS) {
+        clearTrailingTimer();
+        sendVolumeNow(val);
+        return;
+      }
+      // Coalesced trailing-edge throttle guarantees the latest slider position always fires
+      pendingVolRef.current = val;
+      if (!trailingTimerRef.current) {
+        trailingTimerRef.current = setTimeout(() => {
+          trailingTimerRef.current = null;
+          const latest = pendingVolRef.current;
+          pendingVolRef.current = null;
+          if (latest !== null) {
+            sendVolumeNow(latest);
+          }
+        }, VOLUME_THROTTLE_MS - elapsed);
+      }
+    },
+    [clearTrailingTimer, sendVolumeNow],
+  );
+
+  const finishVolumeDrag = useCallback(
+    (explicitVal?: number) => {
+      const finalVal = explicitVal ?? draggingValRef.current;
+      pointerDraggingRef.current = false;
+      draggingValRef.current = null;
+      if (finalVal !== null) {
+        commitVolume(finalVal, true);
+      }
+      setDraggingVolume(null);
+      groupBaseVolumesRef.current = null;
+    },
+    [commitVolume],
+  );
+
+  // Global window pointerup/pointercancel so dragging off the slider never leaks drag state
+  useEffect(() => {
+    if (draggingVolume === null || typeof window === 'undefined') return;
+    const onGlobalRelease = () => {
+      if (pointerDraggingRef.current) {
+        finishVolumeDrag();
+      }
+    };
+    window.addEventListener('pointerup', onGlobalRelease);
+    window.addEventListener('pointercancel', onGlobalRelease);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalRelease);
+      window.removeEventListener('pointercancel', onGlobalRelease);
+    };
+  }, [draggingVolume, finishVolumeDrag]);
 
   const handleVolumeInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = Number(e.target.value);
+    draggingValRef.current = val;
     setDraggingVolume(val);
     commitVolume(val, false);
-  };
-
-  const handleVolumeRelease = (val: number) => {
-    commitVolume(val, true);
-    setDraggingVolume(null);
-    groupBaseVolumesRef.current = null;
   };
 
   const handleToggleMute = () => {
@@ -114,6 +216,14 @@ export const LcarsTransportDeck: React.FC<LcarsTransportDeckProps> = ({
       void setMute('toggle');
     }
   };
+
+  const handleSeekCommit = useCallback(
+    (sec: number) => {
+      triggerChirp('tap');
+      void seek(sec);
+    },
+    [seek, triggerChirp],
+  );
 
   const badgeText = currentTrack?.telemetry.isHiRes
     ? 'HI-RES'
@@ -278,18 +388,13 @@ export const LcarsTransportDeck: React.FC<LcarsTransportDeckProps> = ({
             </button>
           </div>
 
-          <LcarsSeekBar
-            elapsedTime={elapsedTime}
+          <LiveTransportSeekBar
             duration={duration}
-            disabled={!canControl || duration <= 0}
+            disabled={!canControl}
+            hasSignal={Boolean(currentTrack || status?.isRemote)}
             theme={preferences.theme}
-            onSeekCommit={(sec) => {
-              triggerChirp('tap');
-              void seek(sec);
-            }}
-            onScrubChange={(isScrubbing) => {
-              onScrubStateChange?.(isScrubbing);
-            }}
+            onSeekCommit={handleSeekCommit}
+            onScrubChange={onScrubStateChange}
           />
         </div>
 
@@ -340,14 +445,17 @@ export const LcarsTransportDeck: React.FC<LcarsTransportDeckProps> = ({
                   '--slider-progress': `${displayedVolume}%`,
                 } as React.CSSProperties
               }
-              onPointerDown={() => captureBaseVolumes()}
+              onPointerDown={() => {
+                pointerDraggingRef.current = true;
+                captureBaseVolumes();
+              }}
               onKeyDown={() => captureBaseVolumes()}
               onChange={handleVolumeInput}
-              onPointerUp={(e) => handleVolumeRelease(Number(e.currentTarget.value))}
-              onKeyUp={(e) => handleVolumeRelease(Number(e.currentTarget.value))}
+              onPointerUp={(e) => finishVolumeDrag(Number(e.currentTarget.value))}
+              onKeyUp={(e) => finishVolumeDrag(Number(e.currentTarget.value))}
               onBlur={(e) => {
-                if (draggingVolume !== null) {
-                  handleVolumeRelease(Number(e.currentTarget.value));
+                if (draggingValRef.current !== null) {
+                  finishVolumeDrag(Number(e.currentTarget.value));
                 }
               }}
               className="lcars-range lcars-range-gold w-full"

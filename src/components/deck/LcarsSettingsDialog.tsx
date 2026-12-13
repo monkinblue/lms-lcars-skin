@@ -1,7 +1,9 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { Monitor, RotateCcw, Sparkles, Volume2, X } from 'lucide-react';
+import { playLcarsChirp } from '@/lms/lcarsAudio';
 import type { LcarsTheme, LcarsVisualizerMode } from '@/lms/types';
 import { useLms } from '@/state';
+import { SkinSwitcher } from './SkinSwitcher';
 
 export interface LcarsSettingsDialogProps {
   open: boolean;
@@ -322,7 +324,8 @@ export const LcarsSettingsDialog: React.FC<LcarsSettingsDialogProps> = ({
                   const next = !preferences.audioChirps;
                   updatePreferences({ audioChirps: next });
                   if (next) {
-                    setTimeout(() => triggerChirp('confirm'), 20);
+                    // Synchronous inside click handler for iOS Safari Web Audio unlock
+                    playLcarsChirp('confirm', true);
                   }
                 }}
                 className="flex min-w-0 items-start justify-between gap-3 whitespace-normal rounded-2xl border border-[var(--lcars-border)] bg-[#070b12] p-3.5 text-left hover:border-[var(--lcars-lavender)]/70"
@@ -511,6 +514,9 @@ export const LcarsSettingsDialog: React.FC<LcarsSettingsDialogProps> = ({
               </button>
             </div>
           </section>
+
+          {/* Installed LMS Skins Quick-Switcher */}
+          <SkinSwitcher />
         </div>
       </div>
     </dialog>

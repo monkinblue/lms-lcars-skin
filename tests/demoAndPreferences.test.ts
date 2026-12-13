@@ -4,7 +4,9 @@ import {
   DemoLmsApi,
   isDemoQueryParamEnabled,
 } from '../src/lms/demoMock';
-import { computeReconnectDelayMs } from '../src/state/LmsContext';
+import { LmsRpcError } from '../src/lms/jsonRpc';
+import { getInitialPlayerQueryParam } from '../src/lms/queryParams';
+import { computeReconnectDelayMs, evaluatePollFailure } from '../src/state/LmsContext';
 import {
   DEFAULT_PREFERENCES,
   PREFERENCES_STORAGE_KEY,
@@ -35,6 +37,12 @@ describe('Enterprise-D Demo Core, LcarsPreferences Persistence & Reconnect Backo
     expect(isDemoQueryParamEnabled('?demo=0')).toBe(false);
     expect(isDemoQueryParamEnabled('?demo=1')).toBe(true);
     expect(isDemoQueryParamEnabled('?foo=bar&demo=true')).toBe(true);
+
+    expect(getInitialPlayerQueryParam('')).toBeNull();
+    expect(getInitialPlayerQueryParam('?player=02:17:01:0d:00:02')).toBe('02:17:01:0d:00:02');
+    expect(getInitialPlayerQueryParam('?foo=1&player=%20aa%3Abb%3Acc%3Add%3Aee%3Aff%20')).toBe(
+      'aa:bb:cc:dd:ee:ff',
+    );
   });
 
   it('provides 4 Enterprise-D decks and 6 curated Star Trek Hi-Res albums with inline Okuda SVG covers', async () => {
@@ -129,6 +137,23 @@ describe('Enterprise-D Demo Core, LcarsPreferences Persistence & Reconnect Backo
       activePlayerId: DEMO_INITIAL_PLAYER_ID,
     });
     expect(cli.result).toEqual({ _volume: 72 });
+
+    // Read/write favorites & playlist track play in demo mode
+    const favBefore = await demo.getFavorites();
+    await demo.addFavorite('file:///enterprise/new-theme.flac', 'New Theme');
+    const favAfterAdd = await demo.getFavorites();
+    expect(favAfterAdd.length).toBe(favBefore.length + 1);
+    const createdFav = favAfterAdd.find((f) => f.url === 'file:///enterprise/new-theme.flac');
+    expect(createdFav).toBeDefined();
+    await demo.deleteFavorite(createdFav!.id);
+    const favAfterDel = await demo.getFavorites();
+    expect(favAfterDel.length).toBe(favBefore.length);
+
+    const playlists = await demo.getPlaylists();
+    expect(playlists.items.length).toBeGreaterThan(0);
+    await demo.playPlaylistFromTrack(DEMO_INITIAL_PLAYER_ID, playlists.items[0].id, 1);
+    const plStatus = await demo.getPlayerStatus(DEMO_INITIAL_PLAYER_ID);
+    expect(plStatus.playlistCurIndex).toBe(1);
   });
 
   it('persists LcarsPreferences under lms-lcars-skin.preferences.v1 with defaults, validation, and clamping', () => {
@@ -217,5 +242,73 @@ describe('Enterprise-D Demo Core, LcarsPreferences Persistence & Reconnect Backo
     expect(computeReconnectDelayMs(4)).toBe(24000);
     expect(computeReconnectDelayMs(5)).toBe(30000);
     expect(computeReconnectDelayMs(9)).toBe(30000);
+  });
+
+  it('invalidates poll session token on offline backoff and halts auto-retry on HTTP 401/403 AUTH errors', () => {
+    const netErr = new LmsRpcError('Network error', 'NETWORK');
+
+    // Transient failure below threshold keeps current session & polling active
+    const transient = evaluatePollFailure({
+      err: netErr,
+      session: 7,
+      currentSession: 7,
+      consecutiveFailures: 0,
+      maxConsecutiveFailures: 2,
+    });
+    expect(transient).toEqual({
+      ignored: false,
+      nextSessionToken: 7,
+      nextConsecutiveFailures: 1,
+      nextStatus: 'keep',
+      haltPolling: false,
+      scheduleReconnect: false,
+      playAlertChirp: false,
+    });
+
+    // Reaching threshold increments session token so in-flight .finally() never re-arms poll storm
+    const tripOffline = evaluatePollFailure({
+      err: netErr,
+      session: 7,
+      currentSession: 7,
+      consecutiveFailures: 1,
+      maxConsecutiveFailures: 2,
+    });
+    expect(tripOffline).toEqual({
+      ignored: false,
+      nextSessionToken: 8,
+      nextConsecutiveFailures: 2,
+      nextStatus: 'error',
+      haltPolling: true,
+      scheduleReconnect: true,
+      playAlertChirp: false,
+    });
+
+    // Stale in-flight failure from superseded session is ignored
+    const stale = evaluatePollFailure({
+      err: netErr,
+      session: 7,
+      currentSession: 8,
+      consecutiveFailures: 2,
+    });
+    expect(stale.ignored).toBe(true);
+    expect(stale.nextSessionToken).toBe(8);
+
+    // P0 HTTP 401/403 AUTH error sets auth_error, halts polling & auto-retry, increments session, and plays alert chirp
+    const authErr = new LmsRpcError('HTTP 401 Unauthorized', 'AUTH', { httpStatus: 401 });
+    const authDecision = evaluatePollFailure({
+      err: authErr,
+      session: 8,
+      currentSession: 8,
+      consecutiveFailures: 0,
+    });
+    expect(authDecision).toEqual({
+      ignored: false,
+      nextSessionToken: 9,
+      nextConsecutiveFailures: 0,
+      nextStatus: 'auth_error',
+      haltPolling: true,
+      scheduleReconnect: false,
+      playAlertChirp: true,
+    });
   });
 });
