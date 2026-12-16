@@ -44,6 +44,9 @@ my $serverprefs = preferences('server');
 
 # Matches /lcars without trailing slash so query strings (e.g. ?demo=1) redirect cleanly.
 my $LCARS_BARE_RE        = qr{^/lcars$}i;
+# Serve /lcars/ and /lcars/index.html directly from disk (bypassing LMS Template Toolkit
+# cache so plugin upgrades never serve a stale index.html referencing removed hashed JS/CSS).
+my $LCARS_INDEX_RE       = qr{^/lcars/(?:index\.html)?$}i;
 # Fallback static asset handler in case bundled assets are requested under /lcars/assets/.
 my $LCARS_ASSETS_RE      = qr{^/lcars/assets/(.+)$}i;
 # Fallback for top-level non-HTML skin files (e.g. /lcars/favicon.svg or /lcars/manifest.webmanifest).
@@ -97,6 +100,11 @@ sub initPlugin {
 		}
 	}
 
+	# Touch index.html mtime on plugin load so LMS Template Toolkit always recompiles
+	# if LCARS is selected as the server's default web skin at '/'.
+	my $indexFile = catfile($LCARS_HTML_DIR, 'index.html');
+	eval { utime(undef, undef, $indexFile) if -f $indexFile; };
+
 	main::INFOLOG() && $log->is_info && $log->info('Initialized LCARS 47 Skin (TNG) plugin');
 }
 
@@ -105,6 +113,9 @@ sub webPages {
 
 	# Redirect /lcars -> /lcars/ while preserving query parameters (e.g. /lcars?demo=1).
 	Slim::Web::Pages->addRawFunction($LCARS_BARE_RE, \&_handleBareRedirect);
+
+	# Serve /lcars/ and /lcars/index.html directly from disk with no-cache revalidation.
+	Slim::Web::Pages->addRawFunction($LCARS_INDEX_RE, \&_handleLcarsIndex);
 
 	# Serve skin-scoped /lcars/assets/* and top-level /lcars/*.{svg,png,ico,webmanifest,json}
 	# with explicit MIME types and binary-safe I/O without hijacking global /assets/ routes.
@@ -127,6 +138,13 @@ sub _handleBareRedirect {
 	$response->content_length(length($body));
 
 	Slim::Web::HTTP::addHTTPResponse($httpClient, $response, \$body, 1, 0);
+}
+
+sub _handleLcarsIndex {
+	my ($httpClient, $response) = @_;
+	return unless $httpClient && $httpClient->connected;
+
+	_serveStaticFile($httpClient, $response, [ $LCARS_HTML_DIR ], 'index.html', 'no-cache, must-revalidate');
 }
 
 sub _handleLcarsAsset {

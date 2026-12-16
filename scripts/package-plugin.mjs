@@ -28,9 +28,20 @@ const PLUGIN_HOMEPAGE = 'https://github.com/monkinblue/lms-lcars-skin';
 const MIN_LMS_VERSION = '8.0.0';
 const MAX_LMS_VERSION = '*';
 
-// Deterministic DOS timestamp: 2025-01-01 00:00:00 (DOS epoch starts at 1980-01-01)
-const FIXED_DOS_TIME = 0x0000;
-const FIXED_DOS_DATE = ((2025 - 1980) << 9) | (1 << 5) | 1;
+// Real build-time DOS timestamp (DOS epoch starts at 1980-01-01).
+// IMPORTANT: Never use a constant/frozen timestamp across releases — LMS Template Toolkit
+// caches compiled HTML templates keyed by mtime and skips recompilation if a new plugin
+// release extracts index.html with the same mtime as the previous version.
+const BUILD_NOW = new Date();
+const BUILD_YEAR = Math.max(1980, BUILD_NOW.getFullYear());
+const FIXED_DOS_TIME =
+  ((BUILD_NOW.getHours() & 0x1f) << 11) |
+  ((BUILD_NOW.getMinutes() & 0x3f) << 5) |
+  ((Math.floor(BUILD_NOW.getSeconds() / 2)) & 0x1f);
+const FIXED_DOS_DATE =
+  (((BUILD_YEAR - 1980) & 0x7f) << 9) |
+  (((BUILD_NOW.getMonth() + 1) & 0x0f) << 5) |
+  (BUILD_NOW.getDate() & 0x1f);
 
 const ZIP_LOCAL_HEADER_SIG = 0x04034b50;
 const ZIP_CENTRAL_HEADER_SIG = 0x02014b50;
