@@ -4,7 +4,7 @@
   <name>PLUGIN_LCARSSKIN</name>
   <description>PLUGIN_LCARSSKIN_DESC</description>
   <module>Plugins::LcarsSkin::Plugin</module>
-  <version>1.1.0</version>
+  <version>1.2.0</version>
   <creator>monkinblue</creator>
   <homepageURL>https://github.com/monkinblue/lms-lcars-skin</homepageURL>
   <defaultState>enabled</defaultState>

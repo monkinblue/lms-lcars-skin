@@ -29,7 +29,6 @@ import type {
 } from '@/lms/types';
 import { useLms } from '@/state';
 import type { ArchiveJumpTarget } from './BridgeDeckView';
-import { SubspaceAppsSection } from './SubspaceAppsSection';
 
 type ArchiveTab =
   | 'albums'
@@ -38,8 +37,7 @@ type ArchiveTab =
   | 'search'
   | 'playlists'
   | 'favorites'
-  | 'folders'
-  | 'subspace';
+  | 'folders';
 
 const ARCHIVE_TABS: Array<{ id: ArchiveTab; label: string; color: string }> = [
   { id: 'albums', label: 'ALBUMS', color: 'lcars-pill-peach' },
@@ -49,7 +47,6 @@ const ARCHIVE_TABS: Array<{ id: ArchiveTab; label: string; color: string }> = [
   { id: 'playlists', label: 'PLAYLISTS', color: 'lcars-pill-blue' },
   { id: 'favorites', label: 'FAVORITES', color: 'lcars-pill-gold' },
   { id: 'folders', label: 'FOLDERS', color: 'lcars-pill-peach' },
-  { id: 'subspace', label: 'SUBSPACE / APPS', color: 'lcars-pill-cyan' },
 ];
 
 const PAGE_SIZE = 48;
@@ -452,13 +449,13 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Archive Sub-Navigation Strip */}
-      <section aria-label="Starfleet Music Archive Navigation" className="lcars-panel p-3">
+      {/* Library Sub-Navigation Strip */}
+      <section aria-label="Starfleet Music Library Navigation" className="lcars-panel p-3">
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="lcars-badge lcars-badge-cyan">47-02</span>
+            <span className="lcars-badge lcars-badge-gold">47-03</span>
             <h1 className="lcars-display text-base font-bold uppercase tracking-[0.12em] text-[var(--lcars-peach)]">
-              STARFLEET MUSIC ARCHIVE &amp; SUBSPACE COMMS
+              STARFLEET MUSIC LIBRARY
             </h1>
           </div>
           {albumScope && tab === 'albums' && (
@@ -476,7 +473,7 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Archive sections">
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Library sections">
           {ARCHIVE_TABS.map((t) => {
             const active = tab === t.id;
             return (
@@ -507,12 +504,12 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
         </div>
       </section>
 
-      {archiveError && tab !== 'subspace' && (
+      {archiveError && (
         <div
           role="alert"
           className="rounded-xl border border-[var(--lcars-red)]/70 bg-[#1a080b] px-3.5 py-2.5 text-xs text-[var(--lcars-text)]"
         >
-          <span className="lcars-mono font-bold text-[var(--lcars-red)]">ARCHIVE ERR: </span>
+          <span className="lcars-mono font-bold text-[var(--lcars-red)]">LIBRARY ERR: </span>
           {archiveError}
         </div>
       )}
@@ -1751,11 +1748,6 @@ export const ArchiveVaultView: React.FC<ArchiveVaultViewProps> = ({
           )}
         </section>
       )}
-
-      {/* ================================================================ */}
-      {/* TAB 8: SUBSPACE / APPS (Full Recursive XMLBrowser)               */}
-      {/* ================================================================ */}
-      {tab === 'subspace' && <SubspaceAppsSection />}
     </div>
   );
 };

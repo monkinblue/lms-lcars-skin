@@ -54,7 +54,7 @@ export const LcarsFrameShell: React.FC<LcarsFrameShellProps> = ({
     root.setAttribute('data-motion', motionEffects ? 'on' : 'off');
   }, [theme, consoleFrame, motionEffects]);
 
-  // Subtle slow Okuda numeric telemetry cascade (pauses when hidden, static, screensaver active, or < md mobile)
+  // 1-second Okuda numeric telemetry cascade (pauses when hidden, static, screensaver active, or < md mobile)
   useEffect(() => {
     if (!motionEffects || suspendCascade || typeof window === 'undefined') return;
 
@@ -68,7 +68,7 @@ export const LcarsFrameShell: React.FC<LcarsFrameShellProps> = ({
         : null;
 
     let timerId: number | null = null;
-    const intervalMs = sidebarTelemetry?.playing ? 1850 : 3400;
+    const intervalMs = 1000;
 
     const stop = () => {
       if (timerId !== null) {
@@ -96,7 +96,7 @@ export const LcarsFrameShell: React.FC<LcarsFrameShellProps> = ({
       reduceQuery?.removeEventListener('change', startIfVisible);
       desktopQuery?.removeEventListener('change', startIfVisible);
     };
-  }, [motionEffects, suspendCascade, sidebarTelemetry?.playing]);
+  }, [motionEffects, suspendCascade]);
 
   const cascadeCodes = useMemo(() => {
     const seed =
@@ -206,7 +206,7 @@ export const LcarsFrameShell: React.FC<LcarsFrameShellProps> = ({
             className="hidden md:flex md:flex-col md:justify-end"
             style={{
               backgroundColor: topElbowColor,
-              borderTopLeftRadius: '38px',
+              borderTopLeftRadius: 'var(--lcars-elbow-radius, 38px)',
             }}
           >
             <div className="flex items-end justify-between px-3 pb-1.5 pt-2">
@@ -406,7 +406,7 @@ export const LcarsFrameShell: React.FC<LcarsFrameShellProps> = ({
             className="hidden md:flex md:flex-col md:justify-between"
             style={{
               backgroundColor: bottomElbowColor,
-              borderBottomLeftRadius: '38px',
+              borderBottomLeftRadius: 'var(--lcars-elbow-radius, 38px)',
             }}
           >
             <div className="px-3 pt-2 text-right">

@@ -6,3 +6,4 @@ export * from './seekInterpolation';
 export * from './lcarsAudio';
 export * from './stardate';
 export * from './queryParams';
+export * from './nativeHost';

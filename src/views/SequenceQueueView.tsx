@@ -161,7 +161,7 @@ export const SequenceQueueView: React.FC = () => {
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="lcars-badge lcars-badge-lavender">47-04</span>
+              <span className="lcars-badge lcars-badge-lavender">47-05</span>
               <h1 className="lcars-display text-lg font-bold uppercase tracking-[0.12em] text-[var(--lcars-lavender)]">
                 ACTIVE PLAYBACK SEQUENCE
               </h1>
@@ -262,7 +262,7 @@ export const SequenceQueueView: React.FC = () => {
               SEQUENCE BUFFER EMPTY
             </p>
             <p className="mt-1 text-xs text-[var(--lcars-text-muted)]">
-              Load an album, playlist, or subspace stream from 47-02 Archive to populate this deck.
+              Load an album, playlist, or subspace stream from 47-03 Library or 47-02 Comms to populate this deck.
             </p>
           </div>
         ) : (
@@ -388,7 +388,7 @@ export const SequenceQueueView: React.FC = () => {
       <ConfirmDialog
         open={confirmPurgeOpen}
         title="PURGE ACTIVE SEQUENCE BUFFER?"
-        code="LCARS 47-04 // DESTRUCTIVE ACTION"
+        code="LCARS 47-05 // DESTRUCTIVE ACTION"
         description={`This will clear all ${totalTracks} queued tracks from ${
           activePlayer?.name ?? 'the active deck'
         } and halt current playback.`}

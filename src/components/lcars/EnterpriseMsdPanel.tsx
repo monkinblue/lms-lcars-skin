@@ -1,6 +1,6 @@
 import React, { useId, useMemo } from 'react';
 import type { LcarsTheme, PlaybackMode, Player, SyncGroup } from '@/lms/types';
-import { getLcarsPalette } from './themePalette';
+import { getLcarsPalette, type LcarsThemeColors } from './themePalette';
 
 export interface EnterpriseMsdPanelProps {
   players: Player[];
@@ -19,6 +19,7 @@ interface MsdStation {
   id: string;
   label: string;
   deckCode: string;
+  row: 'top' | 'bottom';
   /** Exact cutaway feature anchor on 16:9 lcars-msd-enterprise.jpg */
   xPct: number;
   yPct: number;
@@ -28,66 +29,124 @@ interface MsdStation {
   keywords: string[];
 }
 
+/**
+ * 10 canonical Galaxy-Class Enterprise-D deck callout stations:
+ * 5 evenly distributed along the top margin (x: 10%, 30%, 50%, 70%, 90%)
+ * and 5 evenly distributed along the bottom margin (x: 10%, 30%, 50%, 70%, 90%),
+ * ordered strictly left-to-right per row so SVG leader lines never cross.
+ */
 const MSD_STATIONS: MsdStation[] = [
+  // TOP ROW (left -> right)
+  {
+    id: 'forward-sensors',
+    label: 'Fwd Sensors',
+    deckCode: 'DECK 06',
+    row: 'top',
+    xPct: 17.5,
+    yPct: 35.5,
+    pillXPct: 10.0,
+    pillYPct: 12.0,
+    keywords: ['sensor', 'astrometrics', 'cartography', 'stellar', 'front', 'foyer', 'entry'],
+  },
   {
     id: 'bridge',
-    label: 'Bridge',
+    label: 'Main Bridge',
     deckCode: 'DECK 01',
+    row: 'top',
     xPct: 28.5,
     yPct: 31.0,
-    pillXPct: 20.0,
-    pillYPct: 13.5,
+    pillXPct: 30.0,
+    pillYPct: 12.0,
     keywords: ['bridge', 'command', 'main', 'office', 'desk', 'study', 'studio'],
   },
   {
-    id: 'tenforward',
-    label: 'Ten Forward',
-    deckCode: 'DECK 10',
-    xPct: 11.5,
-    yPct: 39.0,
-    pillXPct: 18.0,
-    pillYPct: 86.0,
-    keywords: ['forward', 'lounge', 'living', 'family', 'bar', 'kitchen', 'dining'],
-  },
-  {
-    id: 'engineering',
-    label: 'Main Engineering',
-    deckCode: 'WARP CORE',
-    xPct: 64.2,
-    yPct: 59.5,
-    pillXPct: 80.5,
-    pillYPct: 86.0,
-    keywords: ['engineer', 'warp', 'core', 'basement', 'garage', 'workshop', 'theater', 'media', 'den'],
+    id: 'ready-room',
+    label: 'Ready Room',
+    deckCode: 'DECK 02',
+    row: 'top',
+    xPct: 35.5,
+    yPct: 34.0,
+    pillXPct: 50.0,
+    pillYPct: 12.0,
+    keywords: ['ready', 'dorsal', 'lab', 'conference', 'briefing', 'library', 'master', 'bedroom', 'suite'],
   },
   {
     id: 'shuttlebay',
     label: 'Main Shuttlebay',
     deckCode: 'DECK 04',
-    xPct: 38.5,
-    yPct: 41.5,
-    pillXPct: 51.0,
-    pillYPct: 13.5,
-    keywords: ['shuttle', 'ready', 'bay', 'bedroom', 'master', 'guest', 'patio', 'porch', 'hall'],
+    row: 'top',
+    xPct: 46.0,
+    yPct: 39.5,
+    pillXPct: 70.0,
+    pillYPct: 12.0,
+    keywords: ['shuttle', 'impulse', 'hangar', 'bay', 'guest', 'hall', 'patio', 'garage'],
+  },
+  {
+    id: 'nacelle',
+    label: 'Warp Nacelle',
+    deckCode: 'WARP COIL',
+    row: 'top',
+    xPct: 80.0,
+    yPct: 36.0,
+    pillXPct: 90.0,
+    pillYPct: 12.0,
+    keywords: ['nacelle', 'starboard', 'port', 'outdoor', 'yard', 'garden', 'balcony', 'terrace'],
+  },
+  // BOTTOM ROW (left -> right)
+  {
+    id: 'tenforward',
+    label: 'Ten Forward',
+    deckCode: 'DECK 10',
+    row: 'bottom',
+    xPct: 11.0,
+    yPct: 39.5,
+    pillXPct: 10.0,
+    pillYPct: 88.0,
+    keywords: ['forward', 'lounge', 'living', 'family', 'bar', 'kitchen', 'dining'],
+  },
+  {
+    id: 'sickbay',
+    label: 'Sickbay',
+    deckCode: 'DECK 12',
+    row: 'bottom',
+    xPct: 28.5,
+    yPct: 46.5,
+    pillXPct: 30.0,
+    pillYPct: 88.0,
+    keywords: ['sickbay', 'medical', 'holodeck', 'lower', 'saucer', 'bath', 'gym', 'nursery'],
   },
   {
     id: 'deflector',
     label: 'Deflector Array',
     deckCode: 'DECK 31',
+    row: 'bottom',
     xPct: 50.5,
     yPct: 61.5,
-    pillXPct: 49.0,
-    pillYPct: 86.0,
-    keywords: ['deflector', 'array', 'bath', 'gym', 'loft', 'attic', 'play'],
+    pillXPct: 50.0,
+    pillYPct: 88.0,
+    keywords: ['deflector', 'array', 'battle', 'tactical', 'loft', 'attic', 'play', 'game'],
   },
   {
-    id: 'nacelle',
-    label: 'Starboard Nacelle',
-    deckCode: 'WARP COIL',
-    xPct: 80.0,
-    yPct: 36.0,
-    pillXPct: 82.0,
-    pillYPct: 13.5,
-    keywords: ['nacelle', 'starboard', 'port', 'outdoor', 'yard', 'garden', 'balcony'],
+    id: 'engineering',
+    label: 'Main Engineering',
+    deckCode: 'WARP CORE',
+    row: 'bottom',
+    xPct: 64.2,
+    yPct: 59.5,
+    pillXPct: 70.0,
+    pillYPct: 88.0,
+    keywords: ['engineer', 'warp', 'core', 'basement', 'workshop', 'theater', 'media', 'den'],
+  },
+  {
+    id: 'aft-torpedo',
+    label: 'Aft Torpedo Bay',
+    deckCode: 'DECK 38',
+    row: 'bottom',
+    xPct: 79.0,
+    yPct: 61.5,
+    pillXPct: 90.0,
+    pillYPct: 88.0,
+    keywords: ['torpedo', 'aft', 'cargo', 'armory', 'phaser', 'back', 'shed', 'pool', 'rear'],
   },
 ];
 
@@ -98,7 +157,153 @@ interface StationAssignment {
   isLeader: boolean;
 }
 
+interface OverflowAssignment {
+  player: Player;
+  groupIndex: number;
+  isLeader: boolean;
+}
+
 const GROUP_BUS_COLORS = ['#FFCC66', '#66CCFF', '#CC99CC', '#FF9966'] as const;
+const COMPACT_ROW_SLOTS = [18.0, 50.0, 82.0] as const;
+
+interface MsdDeckPillProps {
+  player: Player;
+  isActive: boolean;
+  groupIndex: number;
+  isLeader: boolean;
+  palette: LcarsThemeColors;
+  compact: boolean;
+  canShowInlineSync: boolean;
+  onSelectPlayer?: (playerId: string) => void;
+  onToggleSync?: (playerId: string) => void;
+  placement: 'ship' | 'overflow';
+  style?: React.CSSProperties;
+  className?: string;
+}
+
+/**
+ * Shared deck pill used for BOTH the 10 on-ship callout stations and >10 overflow decks
+ * so height, border, glow, dot, volume, MASTER tag, and inline LINK/ISO toggle are 100% identical.
+ */
+const MsdDeckPill: React.FC<MsdDeckPillProps> = ({
+  player,
+  isActive,
+  groupIndex,
+  isLeader,
+  palette,
+  compact,
+  canShowInlineSync,
+  onSelectPlayer,
+  onToggleSync,
+  placement,
+  style,
+  className = '',
+}) => {
+  const isSynced = groupIndex >= 0;
+  const accent = isActive
+    ? palette.gold
+    : isSynced
+      ? GROUP_BUS_COLORS[groupIndex % GROUP_BUS_COLORS.length]
+      : palette.cyan;
+
+  const shortName = player.name.split('//')[0]?.trim() || player.name;
+  const showSyncAction = canShowInlineSync && player.connected && (isSynced || !isActive);
+
+  return (
+    <div
+      data-msd-pill={placement}
+      className={`items-center gap-1 whitespace-nowrap rounded-full border transition-transform duration-100 ${
+        compact ? 'h-[22px] px-1.5' : 'h-[28px] px-2'
+      } ${className}`}
+      style={{
+        backgroundColor: isActive ? palette.gold : 'rgba(5, 7, 12, 0.94)',
+        borderColor: accent,
+        color: isActive ? palette.ink : '#F2F5FA',
+        boxShadow: isActive
+          ? `0 0 14px ${palette.gold}`
+          : '0 2px 10px rgba(0, 0, 0, 0.85)',
+        ...style,
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => onSelectPlayer?.(player.id)}
+        disabled={!onSelectPlayer}
+        aria-pressed={isActive}
+        aria-label={`Select deck ${player.name}, volume ${Math.round(player.volume)} percent${
+          isLeader ? ', sync master' : ''
+        }${player.isPlaying ? ', playing' : ''}`}
+        className={`flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap rounded-full text-left focus-visible:outline-2 ${
+          onSelectPlayer ? 'cursor-pointer' : 'cursor-default'
+        }`}
+      >
+        <span
+          className={`shrink-0 rounded-full ${compact ? 'h-1.5 w-1.5' : 'h-2 w-2'}`}
+          style={{
+            backgroundColor: isActive
+              ? palette.ink
+              : player.isPlaying
+                ? palette.cyan
+                : palette.peach,
+          }}
+          aria-hidden="true"
+        />
+        <span
+          className={`lcars-display min-w-0 truncate font-bold tracking-[0.04em] ${
+            compact ? 'text-[9px]' : 'text-[11px]'
+          }`}
+        >
+          {shortName}
+        </span>
+        <span
+          className={`lcars-mono shrink-0 font-semibold ${
+            compact ? 'text-[8px]' : 'text-[10px]'
+          }`}
+          style={{
+            color: isActive ? palette.ink : palette.almond,
+          }}
+        >
+          {player.muted ? 'MUTE' : `${Math.round(player.volume)}%`}
+        </span>
+        {!compact && isLeader && (
+          <span
+            className="lcars-mono hidden shrink-0 rounded-full px-1 py-[1px] text-[8px] leading-none font-bold lg:inline"
+            style={{
+              backgroundColor: isActive ? palette.ink : palette.peach,
+              color: isActive ? palette.gold : palette.ink,
+            }}
+          >
+            MASTER
+          </span>
+        )}
+      </button>
+
+      {showSyncAction && (
+        <button
+          type="button"
+          onClick={() => onToggleSync?.(player.id)}
+          aria-label={
+            isSynced
+              ? `Isolate ${player.name} from sync bus`
+              : `Link ${player.name} to active acoustic bus`
+          }
+          title={isSynced ? 'Isolate deck from sync bus' : 'Link deck to active deck'}
+          className="lcars-mono shrink-0 cursor-pointer whitespace-nowrap rounded-full px-1.5 py-[2px] text-[8px] leading-none font-bold tracking-wider transition-opacity hover:opacity-90"
+          style={{
+            backgroundColor: isSynced
+              ? isActive
+                ? palette.ink
+                : palette.peach
+              : palette.cyan,
+            color: isSynced && isActive ? palette.gold : palette.ink,
+          }}
+        >
+          {isSynced ? 'ISO' : 'LINK'}
+        </button>
+      )}
+    </div>
+  );
+};
 
 export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
   players,
@@ -116,9 +321,8 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
   const palette = getLcarsPalette(theme);
   const activeLower = activePlayerId?.toLowerCase() ?? null;
 
-  const { assignments, overflowPlayers, syncedLinks, syncedIdSet } = useMemo(() => {
+  const { assignments, overflowAssignments, syncedLinks } = useMemo(() => {
     const groupLookup = new Map<string, { groupIndex: number; isLeader: boolean }>();
-    const syncedSet = new Set<string>();
     let multiGroupCounter = 0;
     for (const group of syncGroups) {
       if (group.members.length > 1) {
@@ -126,7 +330,6 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
         multiGroupCounter += 1;
         for (const member of group.members) {
           const norm = member.id.toLowerCase();
-          syncedSet.add(norm);
           groupLookup.set(norm, {
             groupIndex: gIdx,
             isLeader: norm === group.leader.id.toLowerCase(),
@@ -155,15 +358,20 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
       }
     }
 
-    // Pass 2: Clean fallback assignment onto remaining open ship stations
-    const overflow: Player[] = [];
+    // Pass 2: Clean fallback assignment onto remaining open ship stations (up to 10)
+    const overflow: OverflowAssignment[] = [];
     for (const player of unmatchedPlayers) {
       const openStation = MSD_STATIONS.find((st) => !usedStationIds.has(st.id));
       if (openStation) {
         usedStationIds.add(openStation.id);
         playerToStation.set(player.id.toLowerCase(), openStation);
       } else {
-        overflow.push(player);
+        const gInfo = groupLookup.get(player.id.toLowerCase());
+        overflow.push({
+          player,
+          groupIndex: gInfo?.groupIndex ?? -1,
+          isLeader: gInfo?.isLeader ?? false,
+        });
       }
     }
 
@@ -221,11 +429,52 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
 
     return {
       assignments: stationList,
-      overflowPlayers: overflow,
+      overflowAssignments: overflow,
       syncedLinks: links,
-      syncedIdSet: syncedSet,
     };
   }, [players, syncGroups]);
+
+  // In compact mode (Bridge Wall right column), show at most 3 callout pills per row (6 max)
+  // spaced cleanly at [18%, 50%, 82%] so compact labels never crowd or overlap while all 10 hull
+  // anchor dots and plasma links remain visible on the cutaway.
+  const compactPillLayout = useMemo(() => {
+    if (!compact) return null;
+    const score = (a: StationAssignment): number => {
+      if (!a.player) return -1;
+      if (a.player.id.toLowerCase() === activeLower) return 100;
+      if (a.isLeader) return 80;
+      if (a.groupIndex >= 0) return 60;
+      if (a.player.isPlaying) return 40;
+      return 10;
+    };
+
+    const pickRow = (row: 'top' | 'bottom') => {
+      const populated = assignments.filter((a) => a.station.row === row && a.player !== null);
+      const selected = [...populated]
+        .sort((a, b) => score(b) - score(a))
+        .slice(0, 3)
+        .sort((a, b) => a.station.xPct - b.station.xPct);
+
+      const slots =
+        selected.length === 1
+          ? [Math.min(82, Math.max(18, selected[0].station.pillXPct))]
+          : selected.length === 2
+            ? [24.0, 76.0]
+            : [...COMPACT_ROW_SLOTS];
+
+      return selected.map((item, idx) => ({
+        stationId: item.station.id,
+        pillXPct: slots[idx] ?? item.station.pillXPct,
+        pillYPct: row === 'top' ? 13.0 : 87.0,
+      }));
+    };
+
+    const map = new Map<string, { pillXPct: number; pillYPct: number }>();
+    for (const entry of [...pickRow('top'), ...pickRow('bottom')]) {
+      map.set(entry.stationId, { pillXPct: entry.pillXPct, pillYPct: entry.pillYPct });
+    }
+    return map;
+  }, [assignments, activeLower, compact]);
 
   const syncedDeckCount = useMemo(
     () =>
@@ -351,8 +600,9 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
           {assignments.map(({ station, player, groupIndex }) => {
             const hx = station.xPct * 10;
             const hy = station.yPct * 5.625;
-            const px = station.pillXPct * 10;
-            const py = station.pillYPct * 5.625;
+            const compactPos = compact ? compactPillLayout?.get(station.id) : undefined;
+            const px = (compactPos?.pillXPct ?? station.pillXPct) * 10;
+            const py = (compactPos?.pillYPct ?? station.pillYPct) * 5.625;
             const isActive =
               Boolean(player) && player?.id.toLowerCase() === activeLower;
             const isSynced = groupIndex >= 0;
@@ -365,17 +615,20 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
                   : 'rgba(169, 184, 206, 0.45)';
 
             if (!player && compact) return null;
+            const drawLeader = !compact || Boolean(compactPos);
 
             return (
               <g key={station.id}>
-                <polyline
-                  points={`${hx},${hy} ${hx},${(hy + py) / 2} ${px},${py}`}
-                  fill="none"
-                  stroke={dotColor}
-                  strokeWidth={isActive ? 2 : player ? 1.4 : 0.9}
-                  strokeOpacity={player ? 0.85 : 0.32}
-                  className={compact ? undefined : 'hidden sm:inline'}
-                />
+                {drawLeader && (
+                  <polyline
+                    points={`${hx},${hy} ${hx},${(hy + py) / 2} ${px},${py}`}
+                    fill="none"
+                    stroke={dotColor}
+                    strokeWidth={isActive ? 2 : player ? 1.4 : 0.9}
+                    strokeOpacity={player ? 0.85 : 0.32}
+                    className={compact ? undefined : 'hidden sm:inline'}
+                  />
+                )}
                 {isActive && (
                   <circle
                     cx={hx}
@@ -400,14 +653,14 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
           })}
         </svg>
 
-        {/* Interactive High-Contrast Station Callout Pills (Split Select + Inline LINK/ISO Toggle) */}
+        {/* Interactive High-Contrast Station Callout Pills (Up to 10 On-Ship Decks) */}
         {assignments.map(({ station, player, groupIndex, isLeader }) => {
           if (!player) {
             if (compact) return null;
             return (
               <div
                 key={station.id}
-                className="pointer-events-none absolute hidden -translate-x-1/2 -translate-y-1/2 rounded-full border border-[var(--lcars-border)] bg-black/82 px-2 py-0.5 text-[9px] font-medium tracking-wider text-[var(--lcars-text-muted)] opacity-65 sm:block"
+                className="pointer-events-none absolute hidden max-w-[18.5%] -translate-x-1/2 -translate-y-1/2 truncate whitespace-nowrap rounded-full border border-[var(--lcars-border)] bg-black/82 px-2 py-0.5 text-[9px] font-medium tracking-wider text-[var(--lcars-text-muted)] opacity-60 sm:block"
                 style={{
                   left: `${station.pillXPct}%`,
                   top: `${station.pillYPct}%`,
@@ -418,115 +671,35 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
             );
           }
 
-          const isActive = player.id.toLowerCase() === activeLower;
-          const isSynced = groupIndex >= 0;
-          const accent = isActive
-            ? palette.gold
-            : isSynced
-              ? GROUP_BUS_COLORS[groupIndex % GROUP_BUS_COLORS.length]
-              : palette.cyan;
+          const compactPos = compact ? compactPillLayout?.get(station.id) : undefined;
+          if (compact && !compactPos) return null;
 
-          const shortName = player.name.split('//')[0]?.trim() || player.name;
-          const showSyncAction =
-            canShowInlineSync && player.connected && (isSynced || !isActive);
+          const isActive = player.id.toLowerCase() === activeLower;
 
           return (
-            <div
+            <MsdDeckPill
               key={station.id}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border transition-transform duration-100 ${
+              player={player}
+              isActive={isActive}
+              groupIndex={groupIndex}
+              isLeader={isLeader}
+              palette={palette}
+              compact={compact}
+              canShowInlineSync={canShowInlineSync}
+              onSelectPlayer={onSelectPlayer}
+              onToggleSync={onToggleSync}
+              placement="ship"
+              className={
                 compact
-                  ? 'flex max-w-[26%] px-1.5 py-0.5'
-                  : 'hidden max-w-[31%] px-2 py-0.5 sm:flex sm:px-2.5 sm:py-1'
-              }`}
+                  ? 'absolute inline-flex max-w-[30%] -translate-x-1/2 -translate-y-1/2'
+                  : 'absolute hidden max-w-[19%] -translate-x-1/2 -translate-y-1/2 sm:inline-flex'
+              }
               style={{
-                left: `${station.pillXPct}%`,
-                top: `${station.pillYPct}%`,
-                backgroundColor: isActive ? palette.gold : 'rgba(5, 7, 12, 0.94)',
-                borderColor: accent,
-                color: isActive ? palette.ink : '#F2F5FA',
-                boxShadow: isActive
-                  ? `0 0 14px ${palette.gold}`
-                  : `0 2px 10px rgba(0, 0, 0, 0.85)`,
+                left: `${compactPos?.pillXPct ?? station.pillXPct}%`,
+                top: `${compactPos?.pillYPct ?? station.pillYPct}%`,
                 zIndex: isActive ? 20 : 10,
               }}
-            >
-              <button
-                type="button"
-                onClick={() => onSelectPlayer?.(player.id)}
-                disabled={!onSelectPlayer}
-                aria-pressed={isActive}
-                aria-label={`Select deck ${player.name}, volume ${Math.round(player.volume)} percent${
-                  isLeader ? ', sync master' : ''
-                }${player.isPlaying ? ', playing' : ''}`}
-                className={`flex min-w-0 flex-1 items-center gap-1 rounded-full text-left focus-visible:outline-2 ${
-                  onSelectPlayer ? 'cursor-pointer' : 'cursor-default'
-                }`}
-              >
-                <span
-                  className={`shrink-0 rounded-full ${compact ? 'h-1.5 w-1.5' : 'h-2 w-2'}`}
-                  style={{
-                    backgroundColor: isActive
-                      ? palette.ink
-                      : player.isPlaying
-                        ? palette.cyan
-                        : palette.peach,
-                  }}
-                  aria-hidden="true"
-                />
-                <span
-                  className={`lcars-display truncate font-bold tracking-[0.04em] ${
-                    compact ? 'text-[9px]' : 'text-[11px] sm:text-xs'
-                  }`}
-                >
-                  {shortName}
-                </span>
-                <span
-                  className={`lcars-mono shrink-0 font-semibold ${
-                    compact ? 'text-[8px]' : 'text-[10px]'
-                  }`}
-                  style={{
-                    color: isActive ? palette.ink : palette.almond,
-                  }}
-                >
-                  {player.muted ? 'MUTE' : `${Math.round(player.volume)}%`}
-                </span>
-                {!compact && isLeader && (
-                  <span
-                    className="lcars-mono hidden shrink-0 rounded-full px-1.5 py-0.5 text-[8px] font-bold md:inline"
-                    style={{
-                      backgroundColor: isActive ? palette.ink : palette.peach,
-                      color: isActive ? palette.gold : palette.ink,
-                    }}
-                  >
-                    MASTER
-                  </span>
-                )}
-              </button>
-
-              {showSyncAction && (
-                <button
-                  type="button"
-                  onClick={() => onToggleSync?.(player.id)}
-                  aria-label={
-                    isSynced
-                      ? `Isolate ${player.name} from sync bus`
-                      : `Link ${player.name} to active acoustic bus`
-                  }
-                  title={isSynced ? 'Isolate deck from sync bus' : 'Link deck to active deck'}
-                  className="lcars-mono shrink-0 cursor-pointer rounded-full px-1.5 py-0.5 text-[8px] font-bold tracking-wider transition-opacity hover:opacity-90"
-                  style={{
-                    backgroundColor: isSynced
-                      ? isActive
-                        ? palette.ink
-                        : palette.peach
-                      : palette.cyan,
-                    color: isSynced && isActive ? palette.gold : palette.ink,
-                  }}
-                >
-                  {isSynced ? 'ISO' : 'LINK'}
-                </button>
-              )}
-            </div>
+            />
           );
         })}
       </div>
@@ -608,71 +781,61 @@ export const EnterpriseMsdPanel: React.FC<EnterpriseMsdPanelProps> = ({
         </div>
       )}
 
-      {/* Bottom Okuda MSD Footer Trim + Overflow Decks (Suppressed in compact screensaver mode) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-black px-2 pt-1 pb-2">
-        <div className="flex min-w-0 flex-1 items-center gap-[5px]">
-          <span
-            className="h-2.5 w-8 shrink-0 rounded-l-full"
-            style={{ backgroundColor: palette.periwinkle }}
-            aria-hidden="true"
-          />
-          <span
-            className="h-2.5 flex-1"
-            style={{ backgroundColor: palette.lavender, opacity: 0.7 }}
-            aria-hidden="true"
-          />
-          <span className="lcars-mono hidden shrink-0 text-[9px] font-semibold tracking-widest text-[var(--lcars-text-muted)] md:inline">
-            GALAXY-CLASS ACOUSTIC TOPOLOGY
+      {/* Dedicated Auxiliary Overflow Deck Tray (>10 Decks — Identical MsdDeckPill Design) */}
+      {!compact && overflowAssignments.length > 0 && (
+        <div
+          aria-label="Additional Ship Decks"
+          className="flex flex-wrap items-center gap-2 border-t border-[var(--lcars-border)]/70 bg-black px-3 py-2"
+        >
+          <span className="lcars-mono shrink-0 text-[9px] font-bold tracking-[0.14em] text-[var(--lcars-text-muted)] uppercase">
+            AUXILIARY DECKS (+{overflowAssignments.length})
           </span>
-          <span
-            className="h-2.5 w-10 shrink-0 rounded-r-full"
-            style={{ backgroundColor: palette.gold }}
-            aria-hidden="true"
-          />
-        </div>
-
-        {!compact && overflowPlayers.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {overflowPlayers.map((p) => {
-              const isActive = p.id.toLowerCase() === activeLower;
-              const isSynced = syncedIdSet.has(p.id.toLowerCase());
-              const showSyncAction =
-                canShowInlineSync && p.connected && (isSynced || !isActive);
-              return (
-                <div key={p.id} className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={!onSelectPlayer}
-                    onClick={() => onSelectPlayer?.(p.id)}
-                    aria-pressed={isActive}
-                    className={`lcars-pill py-0.5 text-xs ${
-                      isActive ? 'lcars-pill-active' : 'lcars-pill-outline'
-                    }`}
-                  >
-                    <span>{p.name}</span>
-                    <span className="lcars-mono text-[10px]">
-                      {p.muted ? 'MUTE' : `${Math.round(p.volume)}%`}
-                    </span>
-                    {isSynced && (
-                      <span className="lcars-badge lcars-badge-cyan">SYNC</span>
-                    )}
-                  </button>
-                  {showSyncAction && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleSync?.(p.id)}
-                      className={`lcars-pill px-2.5 py-0.5 text-[10px] font-bold ${
-                        isSynced ? 'lcars-pill-peach' : 'lcars-pill-cyan'
-                      }`}
-                    >
-                      {isSynced ? 'ISO' : 'LINK'}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            {overflowAssignments.map(({ player, groupIndex, isLeader }) => (
+              <MsdDeckPill
+                key={player.id}
+                player={player}
+                isActive={player.id.toLowerCase() === activeLower}
+                groupIndex={groupIndex}
+                isLeader={isLeader}
+                palette={palette}
+                compact={false}
+                canShowInlineSync={canShowInlineSync}
+                onSelectPlayer={onSelectPlayer}
+                onToggleSync={onToggleSync}
+                placement="overflow"
+                className="inline-flex max-w-full sm:max-w-[210px]"
+              />
+            ))}
           </div>
-        )}
+        </div>
+      )}
+
+      {/* Balanced Bottom Okuda MSD Footer Strip */}
+      <div className="flex items-center gap-[5px] bg-black px-2 pt-1 pb-2">
+        <span
+          className="h-2.5 w-8 shrink-0 rounded-l-full"
+          style={{ backgroundColor: palette.periwinkle }}
+          aria-hidden="true"
+        />
+        <span
+          className="h-2.5 flex-1"
+          style={{ backgroundColor: palette.lavender, opacity: 0.7 }}
+          aria-hidden="true"
+        />
+        <span className="lcars-mono hidden shrink-0 px-2 text-[9px] font-semibold tracking-[0.16em] text-[var(--lcars-text-muted)] sm:inline">
+          GALAXY-CLASS ACOUSTIC TOPOLOGY
+        </span>
+        <span
+          className="h-2.5 flex-1"
+          style={{ backgroundColor: palette.lavender, opacity: 0.7 }}
+          aria-hidden="true"
+        />
+        <span
+          className="h-2.5 w-10 shrink-0 rounded-r-full"
+          style={{ backgroundColor: palette.gold }}
+          aria-hidden="true"
+        />
       </div>
     </section>
   );

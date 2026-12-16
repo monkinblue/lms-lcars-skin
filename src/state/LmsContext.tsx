@@ -10,6 +10,7 @@ import React, {
 import { LmsRpcError } from '../lms/jsonRpc';
 import { playLcarsChirp } from '../lms/lcarsAudio';
 import { LiveLmsApi, type LmsApi, type XmlBrowserBrowseOptions } from '../lms/lmsApi';
+import { notifyHost } from '../lms/nativeHost';
 import {
   DEMO_INITIAL_PLAYER_ID,
   getInitialPlayerQueryParam,
@@ -42,6 +43,7 @@ import type {
   Genre,
   LcarsChirpKind,
   LcarsPreferences,
+  LcarsTheme,
   MusicFolderItem,
   PagedResult,
   PlaybackAction,
@@ -69,6 +71,7 @@ import { PlaybackClockProvider } from './PlaybackClockContext';
 import {
   loadPreferences,
   updatePreferences as persistUpdatedPreferences,
+  type StorageLike,
 } from './preferences';
 
 const POLL_STATUS_PLAYING_MS = 2500;
@@ -87,6 +90,7 @@ const MAX_TOASTS = 4;
 const TOAST_TTL_MS = 4500;
 const SCREENSAVER_ENGAGE_GRACE_MS = 350;
 const ACTIVITY_THROTTLE_MS = 300;
+export const WALL_DOCKED_STORAGE_KEY = 'lms-lcars-skin.screensaver-docked.v1';
 
 const CLI_SERVER_REFRESH_VERBS = new Set([
   'sync',
@@ -226,6 +230,36 @@ function saveCliCommandHistory(list: string[]): void {
       CLI_CMD_HISTORY_STORAGE_KEY,
       JSON.stringify(list.slice(0, MAX_CLI_CMD_HISTORY)),
     );
+  } catch {
+    // Ignore storage quota or security errors
+  }
+}
+
+export function loadWallDockedPref(storage?: StorageLike | null): boolean {
+  try {
+    const store =
+      storage !== undefined
+        ? storage
+        : typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+          ? globalThis.localStorage
+          : null;
+    if (!store) return false;
+    return store.getItem(WALL_DOCKED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveWallDockedPref(docked: boolean, storage?: StorageLike | null): void {
+  try {
+    const store =
+      storage !== undefined
+        ? storage
+        : typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+          ? globalThis.localStorage
+          : null;
+    if (!store) return;
+    store.setItem(WALL_DOCKED_STORAGE_KEY, docked ? '1' : '0');
   } catch {
     // Ignore storage quota or security errors
   }
@@ -382,6 +416,9 @@ export interface LmsContextValue {
   screensaverActive: boolean;
   engageScreensaver: () => void;
   dismissScreensaver: (immediate?: boolean) => void;
+  wallDocked: boolean;
+  setWallDocked: (docked: boolean) => void;
+  toggleWallDocked: () => void;
   setBootOverlayActive: (active: boolean) => void;
   toasts: StatusLogEntry[];
   statusLogs: StatusLogEntry[];
@@ -453,6 +490,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   const [statusLogs, setStatusLogs] = useState<StatusLogEntry[]>([]);
   const [toasts, setToasts] = useState<StatusLogEntry[]>([]);
   const [screensaverActive, setScreensaverActive] = useState<boolean>(false);
+  const [wallDocked, setWallDockedState] = useState<boolean>(() => loadWallDockedPref());
 
   const api = isDemoMode ? (loadedDemoApi ?? liveApiRef.current) : liveApiRef.current;
 
@@ -496,6 +534,9 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   const screensaverEngagedAtRef = useRef<number>(0);
   const screensaverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityMarkRef = useRef<number>(0);
+  const lastNotifiedPlayerIdRef = useRef<string | null>(null);
+  const lastNotifiedThemeRef = useRef<LcarsTheme | null>(null);
+  const lastNotifiedWallRef = useRef<{ shown: boolean; docked: boolean } | null>(null);
 
   // Lazy-load DemoLmsApi chunk on demand so live users never download demo bundle
   const getActiveApi = useCallback(async (): Promise<LmsApi> => {
@@ -624,6 +665,9 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     return players.find((p) => p.connected) ?? players[0] ?? null;
   }, [players, activePlayerId]);
 
+  const activePlayerRef = useRef<Player | null>(activePlayer);
+  activePlayerRef.current = activePlayer;
+
   const activeGroup = useMemo<SyncGroup | null>(() => {
     if (!activePlayer) return null;
     const targetLower = activePlayer.id.toLowerCase();
@@ -633,6 +677,37 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       ) ?? null
     );
   }, [syncGroups, activePlayer]);
+
+  // --------------------------------------------------------------------------
+  // Squeeze-LX Native Host Notifications (window.NativeReceiver)
+  // --------------------------------------------------------------------------
+
+  const activePlayerKey = activePlayer?.id ?? null;
+
+  useEffect(() => {
+    const current = activePlayerRef.current;
+    if (!current?.id) return;
+    const normalizedId = current.id.toLowerCase();
+    if (lastNotifiedPlayerIdRef.current === normalizedId) return;
+    lastNotifiedPlayerIdRef.current = normalizedId;
+    notifyHost('updatePlayer', current.id, current.name);
+  }, [activePlayerKey]);
+
+  useEffect(() => {
+    const theme = preferences.theme;
+    if (lastNotifiedThemeRef.current === theme) return;
+    lastNotifiedThemeRef.current = theme;
+    notifyHost('updateTheme', theme);
+  }, [preferences.theme]);
+
+  useEffect(() => {
+    const shown = Boolean(screensaverActive);
+    const docked = Boolean(wallDocked);
+    const prev = lastNotifiedWallRef.current;
+    if (prev && prev.shown === shown && prev.docked === docked) return;
+    lastNotifiedWallRef.current = { shown, docked };
+    notifyHost('updateWall', shown, docked);
+  }, [screensaverActive, wallDocked]);
 
   // --------------------------------------------------------------------------
   // Timers & Reconcilers
@@ -1168,6 +1243,20 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     }
     setScreensaverActive(false);
     lastActivityMarkRef.current = Date.now();
+  }, []);
+
+  const setWallDocked = useCallback((docked: boolean) => {
+    const next = Boolean(docked);
+    saveWallDockedPref(next);
+    setWallDockedState(next);
+  }, []);
+
+  const toggleWallDocked = useCallback(() => {
+    setWallDockedState((prev) => {
+      const next = !prev;
+      saveWallDockedPref(next);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -2423,6 +2512,9 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       screensaverActive,
       engageScreensaver,
       dismissScreensaver,
+      wallDocked,
+      setWallDocked,
+      toggleWallDocked,
       setBootOverlayActive,
       toasts,
       statusLogs,
@@ -2522,6 +2614,9 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       screensaverActive,
       engageScreensaver,
       dismissScreensaver,
+      wallDocked,
+      setWallDocked,
+      toggleWallDocked,
       setBootOverlayActive,
       toasts,
       statusLogs,

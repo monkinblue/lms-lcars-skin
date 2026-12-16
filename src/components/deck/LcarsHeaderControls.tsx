@@ -1,6 +1,7 @@
-import React, { useId } from 'react';
+import React from 'react';
 import {
   Activity,
+  ChevronDown,
   Monitor,
   Moon,
   Palette,
@@ -21,19 +22,22 @@ const THEME_BADGE: Record<LcarsTheme, { short: string; label: string; pill: stri
 };
 
 export interface LcarsHeaderControlsProps {
+  onOpenPlayerPicker: () => void;
+  playerPickerOpen?: boolean;
   onOpenSettings: () => void;
   onJumpToOps?: () => void;
 }
 
 export const LcarsHeaderControls: React.FC<LcarsHeaderControlsProps> = ({
+  onOpenPlayerPicker,
+  playerPickerOpen = false,
   onOpenSettings,
   onJumpToOps,
 }) => {
-  const deckSelectId = useId();
   const {
     players,
-    activePlayerId,
-    selectPlayer,
+    activePlayer,
+    activeGroup,
     connectionStatus,
     rescanProgress,
     serverStatus,
@@ -100,41 +104,83 @@ export const LcarsHeaderControls: React.FC<LcarsHeaderControlsProps> = ({
   };
 
   const themeMeta = THEME_BADGE[preferences.theme] ?? THEME_BADGE.tng;
+  const activePlaying = status?.mode === 'play' || Boolean(activePlayer?.isPlaying);
+  const deckStatusTag = activeGroup?.isGroup
+    ? `SYNC ${activeGroup.members.length}`
+    : activePlaying
+      ? '[PLAY]'
+      : activePlayer && !activePlayer.power
+        ? '[STBY]'
+        : players.length > 1
+          ? `${players.length} DECKS`
+          : null;
 
   return (
     <header
       aria-label="LCARS Telemetry Controls"
       className="flex w-full flex-wrap items-center justify-between gap-1.5 sm:w-auto sm:justify-end"
     >
-      {/* Active Deck / Player Selector — wraps cleanly to full width on < sm */}
-      <label className="sr-only" htmlFor={deckSelectId}>
-        Active acoustic deck
-      </label>
-      <select
-        id={deckSelectId}
-        aria-label="Active acoustic deck"
-        value={activePlayerId ?? ''}
-        onChange={(e) => {
-          triggerChirp('tap');
-          if (e.target.value) {
-            selectPlayer(e.target.value);
-          }
-        }}
+      {/* Active Deck / Player LCARS Selector Pill — opens native <dialog> picker */}
+      <button
+        type="button"
         disabled={players.length === 0}
-        className="lcars-input min-h-[32px] w-full min-w-0 truncate rounded-full px-3 py-1 text-xs font-semibold sm:w-auto sm:max-w-[230px]"
+        aria-haspopup="dialog"
+        aria-expanded={playerPickerOpen}
+        aria-label={
+          activePlayer
+            ? `Active acoustic deck: ${activePlayer.name}. Open deck selector`
+            : 'No active acoustic decks'
+        }
+        title={
+          activePlayer
+            ? `${activePlayer.name} — Click to switch acoustic deck`
+            : 'No active acoustic decks'
+        }
+        onClick={() => {
+          triggerChirp('tap');
+          onOpenPlayerPicker();
+        }}
+        className="lcars-pill lcars-pill-outline flex min-h-[32px] w-full min-w-0 items-center justify-between gap-2 px-3 py-1 text-left sm:w-auto sm:max-w-[260px]"
       >
-        {players.length === 0 ? (
-          <option value="">NO ACTIVE DECKS</option>
-        ) : (
-          players.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.connected ? '● ' : '○ '}
-              {p.name}
-              {p.isPlaying ? ' [PLAY]' : !p.power ? ' [STBY]' : ''}
-            </option>
-          ))
-        )}
-      </select>
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              !activePlayer
+                ? 'bg-[var(--lcars-red)]'
+                : activePlaying
+                  ? 'bg-[var(--lcars-cyan)] shadow-[0_0_6px_var(--lcars-cyan)]'
+                  : activePlayer.connected && activePlayer.power
+                    ? 'bg-[var(--lcars-gold)]'
+                    : activePlayer.connected
+                      ? 'bg-[var(--lcars-peach)]'
+                      : 'bg-[var(--lcars-red)]'
+            }`}
+          />
+          <span className="lcars-display truncate text-xs font-bold tracking-[0.06em] text-[var(--lcars-text)]">
+            {activePlayer ? activePlayer.name : 'NO ACTIVE DECKS'}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {deckStatusTag && (
+            <span
+              className={`lcars-mono text-[10px] font-bold tracking-[0.05em] ${
+                activeGroup?.isGroup || activePlaying
+                  ? 'text-[var(--lcars-cyan)]'
+                  : activePlayer && !activePlayer.power
+                    ? 'text-[var(--lcars-peach)]'
+                    : 'text-[var(--lcars-gold)]'
+              }`}
+            >
+              {deckStatusTag}
+            </span>
+          )}
+          <ChevronDown
+            className="h-3.5 w-3.5 shrink-0 text-[var(--lcars-peach)]"
+            aria-hidden="true"
+          />
+        </span>
+      </button>
 
       {/* Link Status Indicator */}
       <span

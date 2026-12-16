@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ConnectionBanner,
   LcarsHeaderControls,
+  LcarsPlayerPickerDialog,
   LcarsSettingsDialog,
   LcarsTransportDeck,
   ToastAnnouncer,
@@ -20,6 +21,7 @@ import {
   DeckRoutingView,
   EngineeringOpsView,
   SequenceQueueView,
+  SubspaceCommsView,
   type ArchiveJumpTarget,
   type DeckSectionId,
 } from '@/views';
@@ -43,36 +45,44 @@ const NAV_SECTIONS: NavSectionSpec[] = [
     shortcut: '1',
   },
   {
-    id: 'archive',
+    id: 'comms',
     code: '47-02',
-    label: 'ARCHIVE',
-    mobileLabel: 'VAULT',
-    pillClass: 'lcars-pill-gold',
+    label: 'COMMS',
+    mobileLabel: 'COMMS',
+    pillClass: 'lcars-pill-cyan',
     shortcut: '2',
   },
   {
-    id: 'routing',
+    id: 'library',
     code: '47-03',
-    label: 'ROUTING',
-    mobileLabel: 'DECKS',
-    pillClass: 'lcars-pill-lavender',
+    label: 'LIBRARY',
+    mobileLabel: 'LIBRARY',
+    pillClass: 'lcars-pill-gold',
     shortcut: '3',
   },
   {
-    id: 'sequence',
+    id: 'routing',
     code: '47-04',
-    label: 'SEQUENCE',
-    mobileLabel: 'QUEUE',
-    pillClass: 'lcars-pill-blue',
+    label: 'ROUTING',
+    mobileLabel: 'DECKS',
+    pillClass: 'lcars-pill-lavender',
     shortcut: '4',
   },
   {
-    id: 'ops',
+    id: 'sequence',
     code: '47-05',
+    label: 'SEQUENCE',
+    mobileLabel: 'QUEUE',
+    pillClass: 'lcars-pill-blue',
+    shortcut: '5',
+  },
+  {
+    id: 'ops',
+    code: '47-06',
     label: 'ENG OPS',
     mobileLabel: 'OPS',
-    pillClass: 'lcars-pill-cyan',
-    shortcut: '5',
+    pillClass: 'lcars-pill-peach',
+    shortcut: '6',
   },
 ];
 
@@ -105,6 +115,7 @@ export const App: React.FC = () => {
   const [stardate, setStardate] = useState<string>(() => computeTngStardate());
   const [bootActive, setBootActive] = useState<boolean>(() => preferences.bootSequence);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [playerPickerOpen, setPlayerPickerOpen] = useState<boolean>(false);
   const [isSeeking, setIsSeeking] = useState<boolean>(false);
 
   // Sync boot overlay flag into LmsContext so screensaver never auto-engages over boot
@@ -127,9 +138,9 @@ export const App: React.FC = () => {
     [triggerChirp],
   );
 
-  const handleJumpToArchive = useCallback((target: ArchiveJumpTarget) => {
+  const handleJumpToLibrary = useCallback((target: ArchiveJumpTarget) => {
     setArchiveJump(target);
-    setSection('archive');
+    setSection('library');
   }, []);
 
   const handleConsumeArchiveJump = useCallback(() => {
@@ -152,6 +163,7 @@ export const App: React.FC = () => {
     bootActive,
     screensaverActive,
     settingsOpen,
+    playerPickerOpen,
     hasPlayer: Boolean(activePlayer),
     duration: status?.duration ?? 0,
     activeGroup,
@@ -160,6 +172,7 @@ export const App: React.FC = () => {
     bootActive,
     screensaverActive,
     settingsOpen,
+    playerPickerOpen,
     hasPlayer: Boolean(activePlayer),
     duration: status?.duration ?? 0,
     activeGroup,
@@ -170,7 +183,7 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       const ks = keyStateRef.current;
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (ks.bootActive || ks.screensaverActive || ks.settingsOpen) return;
+      if (ks.bootActive || ks.screensaverActive || ks.settingsOpen || ks.playerPickerOpen) return;
       if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) {
         return;
       }
@@ -329,6 +342,8 @@ export const App: React.FC = () => {
         topTitle="LCARS 47 // AUDIO DECK"
         topRightSlot={
           <LcarsHeaderControls
+            onOpenPlayerPicker={() => setPlayerPickerOpen(true)}
+            playerPickerOpen={playerPickerOpen}
             onOpenSettings={() => setSettingsOpen(true)}
             onJumpToOps={() => handleSelectSection('ops')}
           />
@@ -337,10 +352,10 @@ export const App: React.FC = () => {
         sidebarTelemetry={sidebarTelemetry}
         footerSlot={<LcarsTransportDeck onScrubStateChange={setIsSeeking} />}
       >
-        {/* Compact 5-Column Mobile Navigation Strip (< md) */}
+        {/* Compact 6-Section Mobile Navigation Grid (< md, zero overflow at 390px) */}
         <nav
           aria-label="LCARS Compact Sections"
-          className="mb-2 grid shrink-0 grid-cols-5 gap-1 md:hidden"
+          className="mb-2 grid shrink-0 grid-cols-3 gap-1 sm:grid-cols-6 md:hidden"
         >
           {NAV_SECTIONS.map((item) => {
             const active = section === item.id;
@@ -350,7 +365,7 @@ export const App: React.FC = () => {
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => handleSelectSection(item.id)}
-                className={`lcars-pill min-h-[34px] min-w-0 truncate px-1 py-1 text-center text-[11px] font-bold tracking-[0.04em] ${
+                className={`lcars-pill min-h-[34px] min-w-0 truncate px-1.5 py-1 text-center text-[11px] font-bold tracking-[0.04em] ${
                   active ? `${item.pillClass} lcars-pill-active` : 'lcars-pill-outline'
                 }`}
               >
@@ -366,16 +381,17 @@ export const App: React.FC = () => {
         >
           <ConnectionBanner />
 
-          <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col">
             {section === 'bridge' && (
               <BridgeDeckView
                 isSeeking={isSeeking}
                 suspendCanvas={screensaverActive}
                 onNavigate={handleSelectSection}
-                onJumpToArchive={handleJumpToArchive}
+                onJumpToArchive={handleJumpToLibrary}
               />
             )}
-            {section === 'archive' && (
+            {section === 'comms' && <SubspaceCommsView />}
+            {section === 'library' && (
               <ArchiveVaultView
                 jumpTarget={archiveJump}
                 onConsumeJumpTarget={handleConsumeArchiveJump}
@@ -389,6 +405,12 @@ export const App: React.FC = () => {
       </LcarsFrameShell>
 
       <ToastAnnouncer />
+
+      <LcarsPlayerPickerDialog
+        open={playerPickerOpen}
+        onClose={() => setPlayerPickerOpen(false)}
+        onOpenRouting={() => handleSelectSection('routing')}
+      />
 
       <LcarsSettingsDialog
         open={settingsOpen}

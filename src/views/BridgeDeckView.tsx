@@ -1,14 +1,5 @@
 import React from 'react';
-import {
-  ArrowUpRight,
-  Disc3,
-  ListMusic,
-  Play,
-  Radio,
-  SlidersHorizontal,
-  Star,
-  Waves,
-} from 'lucide-react';
+import { ArrowUpRight, Star, Waves } from 'lucide-react';
 import {
   LcarsArtwork,
   WarpCoreConduit,
@@ -18,7 +9,13 @@ import { formatDuration } from '@/lms/seekInterpolation';
 import type { LcarsVisualizerMode } from '@/lms/types';
 import { useLms, usePlaybackClock } from '@/state';
 
-export type DeckSectionId = 'bridge' | 'archive' | 'routing' | 'sequence' | 'ops';
+export type DeckSectionId =
+  | 'bridge'
+  | 'comms'
+  | 'library'
+  | 'routing'
+  | 'sequence'
+  | 'ops';
 
 export interface ArchiveJumpTarget {
   kind: 'artist' | 'album';
@@ -31,7 +28,7 @@ export interface ArchiveJumpTarget {
 export interface BridgeDeckViewProps {
   isSeeking: boolean;
   suspendCanvas?: boolean;
-  onNavigate: (section: DeckSectionId) => void;
+  onNavigate?: (section: DeckSectionId) => void;
   onJumpToArchive?: (target: ArchiveJumpTarget) => void;
 }
 
@@ -59,18 +56,14 @@ const BridgeTimecodeBadge: React.FC<{ duration: number; isLive: boolean }> = ({
 export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
   isSeeking,
   suspendCanvas = false,
-  onNavigate,
   onJumpToArchive,
 }) => {
   const {
     status,
     activePlayer,
     activeGroup,
-    players,
     preferences,
     updatePreferences,
-    jumpToQueueIndex,
-    selectPlayer,
     isFavoriteUrl,
     toggleFavorite,
     triggerChirp,
@@ -163,18 +156,6 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
     },
   ];
 
-  // Up-Next 5-track jump sequence from current queue window
-  const queue = status?.queue ?? [];
-  const curIdx = status?.playlistCurIndex ?? 0;
-  const windowStart = status?.queueWindowStart ?? 0;
-  const upcomingTracks = queue
-    .map((track, i) => ({
-      track,
-      absoluteIndex: track.playlistIndex ?? windowStart + i,
-    }))
-    .filter((entry) => entry.absoluteIndex > curIdx)
-    .slice(0, 5);
-
   const artworkBadge = telemetry?.isHiRes
     ? 'HI-RES'
     : telemetry?.isLossless
@@ -184,10 +165,10 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
         : undefined;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-full flex-1 flex-col gap-4">
       {/* Main Bridge Hero Bay + Warp Core Conduit */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_96px]">
-        <div className="flex min-w-0 flex-col gap-4">
+      <div className="grid flex-1 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_96px]">
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
           {/* Hero Now Playing Panel */}
           <section
             aria-label="Now Playing Primary Console"
@@ -307,7 +288,7 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
                           nonce: Date.now(),
                         });
                       }}
-                      title={`Browse ${currentTrack.artist} in Starfleet Archive`}
+                      title={`Browse ${currentTrack.artist} in Starfleet Library`}
                       className="group inline-flex max-w-full cursor-pointer items-center gap-1 text-left text-base font-semibold text-[var(--lcars-gold)] hover:underline sm:text-lg"
                     >
                       <span className="truncate">{currentTrack.artist}</span>
@@ -335,7 +316,7 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
                           nonce: Date.now(),
                         });
                       }}
-                      title={`Open album "${currentTrack.album}" in Starfleet Archive`}
+                      title={`Open album "${currentTrack.album}" in Starfleet Library`}
                       className="group inline-flex max-w-full cursor-pointer items-center gap-1 text-left text-sm text-[var(--lcars-peach)] hover:underline"
                     >
                       <span className="truncate">{currentTrack.album}</span>
@@ -347,7 +328,7 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
                   ) : (
                     <p className="max-w-full truncate text-sm text-[var(--lcars-peach)]">
                       {currentTrack?.album ??
-                        'Open 47-02 Archive or Subspace Apps to engage playback'}
+                        'Open 47-03 Library or 47-02 Comms to engage playback'}
                     </p>
                   )}
                 </div>
@@ -384,7 +365,7 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
           {/* Full-Width Warp Spectrum Analyzer */}
           <section
             aria-label="Subspace Audio Spectrum Analyzer"
-            className="lcars-panel p-3.5 sm:p-4"
+            className="lcars-panel flex flex-1 flex-col p-3.5 sm:p-4"
           >
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -430,7 +411,7 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
               motionEffects={preferences.motionEffects}
               suspended={suspendCanvas}
               variant="deck"
-              className="h-40 w-full rounded-xl sm:h-48"
+              className="min-h-[210px] w-full flex-1 rounded-xl sm:min-h-[260px]"
             />
           </section>
         </div>
@@ -471,187 +452,6 @@ export const BridgeDeckView: React.FC<BridgeDeckViewProps> = ({
             {muted ? 'DAMPED' : `${volume}% PWR`}
           </p>
         </aside>
-      </div>
-
-      {/* Bottom Row: Up-Next Jump Sequence + Active Deck Routing Strip */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        {/* Up-Next 5-Track Sequence */}
-        <section
-          aria-label="Up Next Playback Sequence"
-          className="lcars-panel lcars-panel-bracket p-4"
-        >
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ListMusic className="h-4 w-4 text-[var(--lcars-lavender)]" aria-hidden="true" />
-              <h2 className="lcars-display text-sm font-bold uppercase tracking-[0.12em] text-[var(--lcars-lavender)]">
-                UP NEXT // SEQUENCE BUFFER
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                triggerChirp('nav');
-                onNavigate('sequence');
-              }}
-              className="lcars-pill lcars-pill-lavender min-h-[28px] px-3 text-[11px] font-bold tracking-[0.08em]"
-            >
-              FULL SEQUENCE ({status?.playlistTracks ?? 0})
-            </button>
-          </div>
-
-          {upcomingTracks.length === 0 ? (
-            <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-[var(--lcars-border)] bg-[#04060b] p-4">
-              <p className="text-xs text-[var(--lcars-text-muted)]">
-                No queued tracks following current selection.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerChirp('nav');
-                  onNavigate('archive');
-                }}
-                className="lcars-pill lcars-pill-peach min-h-[32px] px-3.5 text-xs font-bold tracking-[0.08em]"
-              >
-                <Disc3 className="mr-1.5 inline h-3.5 w-3.5" aria-hidden="true" />
-                BROWSE STARFLEET ARCHIVE
-              </button>
-            </div>
-          ) : (
-            <ol className="flex flex-col gap-1.5">
-              {upcomingTracks.map(({ track, absoluteIndex }) => (
-                <li key={`${track.id}-${absoluteIndex}`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerChirp('engage');
-                      void jumpToQueueIndex(absoluteIndex);
-                    }}
-                    className="group flex w-full min-w-0 items-center justify-between gap-2.5 rounded-xl border border-[var(--lcars-border)] bg-[#05080f] px-3 py-2 text-left transition-colors hover:border-[var(--lcars-gold)] hover:bg-[#0d1422]"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <span className="lcars-mono w-7 shrink-0 text-xs font-semibold text-[var(--lcars-peach)]">
-                        #{absoluteIndex + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-[var(--lcars-text)] group-hover:text-[var(--lcars-gold)]">
-                          {track.title}
-                        </p>
-                        <p className="truncate text-[11px] text-[var(--lcars-text-muted)]">
-                          {track.artist}
-                          {track.album ? ` · ${track.album}` : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="lcars-mono text-[11px] text-[var(--lcars-text-muted)]">
-                        {track.duration > 0 ? formatDuration(track.duration) : 'LIVE'}
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--lcars-gold)]/15 text-[var(--lcars-gold)] group-hover:bg-[var(--lcars-gold)] group-hover:text-[var(--lcars-ink)]"
-                      >
-                        <Play className="h-3 w-3" />
-                      </span>
-                    </div>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
-
-        {/* Active Deck Routing Quick Strip */}
-        <section
-          aria-label="Active Deck Acoustic Routing"
-          className="lcars-panel lcars-panel-bracket flex flex-col justify-between gap-3 p-4"
-        >
-          <div>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Radio className="h-4 w-4 text-[var(--lcars-peach)]" aria-hidden="true" />
-                <h2 className="lcars-display text-sm font-bold uppercase tracking-[0.12em] text-[var(--lcars-peach)]">
-                  DECK ACOUSTIC ROUTING
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerChirp('nav');
-                  onNavigate('routing');
-                }}
-                className="lcars-pill lcars-pill-peach min-h-[28px] px-3 text-[11px] font-bold tracking-[0.08em]"
-              >
-                <SlidersHorizontal className="mr-1 inline h-3 w-3" aria-hidden="true" />
-                OPEN MSD ROUTING
-              </button>
-            </div>
-
-            {players.length === 0 ? (
-              <p className="text-xs text-[var(--lcars-text-muted)]">
-                No LMS decks detected on subspace bus.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
-                {players.map((deck) => {
-                  const isActive = deck.id.toLowerCase() === activePlayer?.id.toLowerCase();
-                  const inActiveGroup = Boolean(
-                    activeGroup?.isGroup &&
-                      activeGroup.members.some(
-                        (m) => m.id.toLowerCase() === deck.id.toLowerCase(),
-                      ),
-                  );
-                  return (
-                    <button
-                      key={deck.id}
-                      type="button"
-                      onClick={() => {
-                        triggerChirp('tap');
-                        selectPlayer(deck.id);
-                      }}
-                      className={`flex w-full min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
-                        isActive
-                          ? 'border-[var(--lcars-cyan)] bg-[#0b1927]'
-                          : 'border-[var(--lcars-border)] bg-[#05080f] hover:border-[var(--lcars-peach)]/70'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            aria-hidden="true"
-                            className={`h-2 w-2 shrink-0 rounded-full ${
-                              deck.isPlaying
-                                ? 'bg-[var(--lcars-cyan)]'
-                                : deck.connected
-                                  ? 'bg-[var(--lcars-gold)]'
-                                  : 'bg-[var(--lcars-red)]'
-                            }`}
-                          />
-                          <p className="truncate text-xs font-semibold text-[var(--lcars-text)]">
-                            {deck.name}
-                          </p>
-                        </div>
-                        <p className="lcars-mono mt-0.5 truncate text-[10px] text-[var(--lcars-text-muted)]">
-                          {deck.modelName || deck.model}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {inActiveGroup && (
-                          <span className="lcars-badge lcars-badge-cyan">SYNC</span>
-                        )}
-                        {isActive && (
-                          <span className="lcars-badge lcars-badge-gold">ACTIVE</span>
-                        )}
-                        <span className="lcars-mono text-xs font-semibold text-[var(--lcars-gold)]">
-                          {deck.muted ? 'MUTE' : `${deck.volume}%`}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
       </div>
     </div>
   );

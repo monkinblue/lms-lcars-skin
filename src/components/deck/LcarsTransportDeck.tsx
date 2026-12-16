@@ -318,7 +318,8 @@ export const LcarsTransportDeck: React.FC<LcarsTransportDeckProps> = ({
             <button
               type="button"
               disabled={!canControl}
-              aria-label={mode === 'play' ? 'Pause playback' : 'Play'}
+              aria-label={mode === 'play' ? 'Hold playback (Pause)' : 'Engage playback (Play)'}
+              title={mode === 'play' ? 'Hold playback (Pause)' : 'Engage playback (Play)'}
               onClick={() => {
                 triggerChirp(mode === 'play' ? 'tap' : 'engage');
                 void playbackControl('toggle');
@@ -330,7 +331,7 @@ export const LcarsTransportDeck: React.FC<LcarsTransportDeckProps> = ({
               {mode === 'play' ? (
                 <>
                   <Pause className="h-4 w-4" aria-hidden="true" />
-                  <span>PAUSE</span>
+                  <span>HOLD</span>
                 </>
               ) : (
                 <>

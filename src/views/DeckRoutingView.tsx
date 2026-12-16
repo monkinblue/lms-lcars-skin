@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   BookmarkPlus,
+  ChevronDown,
   Crown,
   Link2,
   Power,
@@ -9,6 +10,7 @@ import {
   Unlink,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { EnterpriseMsdPanel } from '@/components/lcars';
 import type { Player, SyncGroup } from '@/lms/types';
@@ -343,6 +345,146 @@ const DeckVolumeSlider: React.FC<DeckVolumeSliderProps> = ({ deck, onSetVolume }
   );
 };
 
+interface DeckPickerDialogProps {
+  open: boolean;
+  eyebrow: string;
+  title: string;
+  players: Player[];
+  selectedId: string;
+  onSelect: (playerId: string) => void;
+  onClose: () => void;
+  onChirp: (kind?: 'tap' | 'confirm') => void;
+}
+
+const DeckPickerDialog: React.FC<DeckPickerDialogProps> = ({
+  open,
+  eyebrow,
+  title,
+  players,
+  selectedId,
+  onSelect,
+  onClose,
+  onChirp,
+}) => {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open) {
+      if (!dialog.open) {
+        dialog.returnValue = '';
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close('dismiss');
+    }
+  }, [open]);
+
+  const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {
+    const dialog = dialogRef.current;
+    if (!dialog || e.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const inside =
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom;
+    if (!inside) {
+      onChirp('tap');
+      dialog.close('cancel');
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onClick={handleBackdropClick}
+      className="lcars-dialog w-[min(92vw,520px)] max-h-[82dvh]"
+    >
+      <div className="flex max-h-[82dvh] flex-col">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--lcars-border)] px-5 py-3.5">
+          <div className="min-w-0">
+            <p className="lcars-mono text-[10px] uppercase tracking-[0.18em] text-[var(--lcars-peach)]">
+              {eyebrow}
+            </p>
+            <h2
+              id={titleId}
+              className="lcars-display truncate text-xl font-bold uppercase tracking-[0.06em] text-[var(--lcars-text)]"
+            >
+              {title}
+            </h2>
+          </div>
+          <button
+            type="button"
+            aria-label="Close deck selector"
+            onClick={() => {
+              onChirp('tap');
+              dialogRef.current?.close('close');
+            }}
+            className="lcars-pill lcars-pill-peach inline-flex min-h-[34px] shrink-0 items-center gap-1 px-3.5 text-xs font-bold tracking-[0.08em]"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>CLOSE</span>
+          </button>
+        </div>
+
+        <div className="lcars-scroll flex flex-1 flex-col gap-2 overflow-y-auto px-5 py-4">
+          {players.map((p) => {
+            const isSelected = p.id.toLowerCase() === selectedId.toLowerCase();
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => {
+                  onChirp('confirm');
+                  onSelect(p.id);
+                  dialogRef.current?.close('select');
+                }}
+                className={`flex min-w-0 items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-all ${
+                  isSelected
+                    ? 'border-[var(--lcars-gold)] bg-[#141c2c] ring-1 ring-[var(--lcars-gold)]'
+                    : 'border-[var(--lcars-border)] bg-[#070b12] hover:border-[var(--lcars-cyan)]/70'
+                }`}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: isSelected
+                        ? 'var(--lcars-gold)'
+                        : p.isPlaying
+                          ? 'var(--lcars-cyan)'
+                          : 'var(--lcars-peach)',
+                    }}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="lcars-display truncate text-sm font-bold uppercase tracking-[0.05em] text-[var(--lcars-text)]">
+                      {p.name}
+                    </p>
+                    <p className="lcars-mono truncate text-[10px] text-[var(--lcars-text-muted)]">
+                      {p.modelName || p.model} · {p.muted ? 'MUTED' : `${Math.round(p.volume)}%`}
+                      {p.isPlaying ? ' · PLAYING' : !p.power ? ' · STANDBY' : ''}
+                    </p>
+                  </div>
+                </div>
+                {isSelected && (
+                  <span className="lcars-badge lcars-badge-gold shrink-0">SELECTED</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </dialog>
+  );
+};
+
 export const DeckRoutingView: React.FC = () => {
   const {
     players,
@@ -372,6 +514,11 @@ export const DeckRoutingView: React.FC = () => {
 
   const [linkAllLeaderId, setLinkAllLeaderId] = useState<string>('');
   const [joinTargetByDeck, setJoinTargetByDeck] = useState<Record<string, string>>({});
+  const [deckPickerState, setDeckPickerState] = useState<
+    | { kind: 'master' }
+    | { kind: 'join'; deckId: string; deckName: string }
+    | null
+  >(null);
   const [presetName, setPresetName] = useState<string>('');
   const [includeVolumes, setIncludeVolumes] = useState<boolean>(true);
 
@@ -385,6 +532,13 @@ export const DeckRoutingView: React.FC = () => {
     activePlayer?.id ||
     connectedPlayers[0]?.id ||
     '';
+
+  const effectiveLinkAllLeaderPlayer =
+    connectedPlayers.find(
+      (p) => p.id.toLowerCase() === effectiveLinkAllLeader.toLowerCase(),
+    ) ?? connectedPlayers[0];
+
+  const shortDeckName = (name?: string) => name?.split('//')[0]?.trim() || name || 'NONE';
 
   const handleSavePreset = (e: React.FormEvent) => {
     e.preventDefault();
@@ -404,7 +558,7 @@ export const DeckRoutingView: React.FC = () => {
         <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="lcars-badge lcars-badge-gold">47-03</span>
+              <span className="lcars-badge lcars-badge-gold">47-04</span>
               <h1 className="lcars-display text-lg font-bold uppercase tracking-[0.12em] text-[var(--lcars-peach)]">
                 ENTERPRISE-D MSD ACOUSTIC ROUTING &amp; SYNC MATRIX
               </h1>
@@ -415,25 +569,24 @@ export const DeckRoutingView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="sr-only" htmlFor="lcars-link-all-master">
-              Master deck for Link All
-            </label>
-            <select
+            <button
+              type="button"
               id="lcars-link-all-master"
-              value={effectiveLinkAllLeader}
-              onChange={(e) => {
-                triggerChirp('tap');
-                setLinkAllLeaderId(e.target.value);
-              }}
               disabled={connectedPlayers.length < 2}
-              className="lcars-input min-h-[34px] max-w-[220px] truncate rounded-full px-3 text-xs font-semibold"
+              aria-haspopup="dialog"
+              aria-label={`Master deck for Link All: ${effectiveLinkAllLeaderPlayer?.name ?? 'None'}`}
+              onClick={() => {
+                triggerChirp('tap');
+                setDeckPickerState({ kind: 'master' });
+              }}
+              className="lcars-pill lcars-pill-outline inline-flex min-h-[34px] max-w-[235px] items-center gap-1.5 px-3 text-xs font-bold tracking-[0.06em]"
             >
-              {connectedPlayers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  MASTER: {p.name}
-                </option>
-              ))}
-            </select>
+              <Crown className="h-3.5 w-3.5 shrink-0 text-[var(--lcars-gold)]" aria-hidden="true" />
+              <span className="truncate">
+                MASTER: {shortDeckName(effectiveLinkAllLeaderPlayer?.name)}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
+            </button>
 
             <button
               type="button"
@@ -478,7 +631,7 @@ export const DeckRoutingView: React.FC = () => {
       </section>
 
       {/* Centerpiece Enterprise-D Master Systems Display Cutaway (Interactive Sync Bus) */}
-      <section aria-label="USS Enterprise-D Master Systems Display" className="mx-auto w-full max-w-[800px]">
+      <section aria-label="USS Enterprise-D Master Systems Display" className="mx-auto w-full max-w-[960px]">
         <EnterpriseMsdPanel
           players={players}
           syncGroups={syncGroups}
@@ -790,26 +943,31 @@ export const DeckRoutingView: React.FC = () => {
 
                     {candidateLeaders.length > 0 && deck.connected && (
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                        <label className="sr-only" htmlFor={`join-leader-${deck.id}`}>
-                          Target master deck to link {deck.name} into
-                        </label>
-                        <select
+                        <button
+                          type="button"
                           id={`join-leader-${deck.id}`}
-                          value={selectedLeader}
-                          onChange={(e) =>
-                            setJoinTargetByDeck((prev) => ({
-                              ...prev,
-                              [deck.id]: e.target.value,
-                            }))
-                          }
-                          className="lcars-input min-h-[32px] min-w-[120px] flex-1 truncate rounded-full px-2.5 text-xs"
+                          aria-haspopup="dialog"
+                          aria-label={`Target master deck to link ${deck.name} into`}
+                          onClick={() => {
+                            triggerChirp('tap');
+                            setDeckPickerState({
+                              kind: 'join',
+                              deckId: deck.id,
+                              deckName: deck.name,
+                            });
+                          }}
+                          className="lcars-pill lcars-pill-outline inline-flex min-h-[32px] min-w-[120px] flex-1 items-center justify-between gap-1.5 px-3 text-[11px] font-bold"
                         >
-                          {candidateLeaders.map((cand) => (
-                            <option key={cand.id} value={cand.id}>
-                              JOIN: {cand.name}
-                            </option>
-                          ))}
-                        </select>
+                          <span className="truncate">
+                            JOIN:{' '}
+                            {shortDeckName(
+                              candidateLeaders.find(
+                                (c) => c.id.toLowerCase() === selectedLeader.toLowerCase(),
+                              )?.name,
+                            )}
+                          </span>
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                        </button>
                         <button
                           type="button"
                           disabled={!selectedLeader}
@@ -931,6 +1089,50 @@ export const DeckRoutingView: React.FC = () => {
           </div>
         )}
       </section>
+
+      <DeckPickerDialog
+        open={deckPickerState !== null}
+        eyebrow={
+          deckPickerState?.kind === 'join'
+            ? 'LCARS 47-04 // SYNC BUS TARGET'
+            : 'LCARS 47-04 // SHIP-WIDE MASTER DECK'
+        }
+        title={
+          deckPickerState?.kind === 'join'
+            ? `LINK ${shortDeckName(deckPickerState.deckName)} TO MASTER`
+            : 'SELECT MASTER DECK FOR LINK ALL'
+        }
+        players={
+          deckPickerState?.kind === 'join'
+            ? connectedPlayers.filter(
+                (p) => p.id.toLowerCase() !== deckPickerState.deckId.toLowerCase(),
+              )
+            : connectedPlayers
+        }
+        selectedId={
+          deckPickerState?.kind === 'join'
+            ? (joinTargetByDeck[deckPickerState.deckId] ??
+                (activePlayer &&
+                activePlayer.id.toLowerCase() !== deckPickerState.deckId.toLowerCase()
+                  ? activePlayer.id
+                  : connectedPlayers.find(
+                      (p) => p.id.toLowerCase() !== deckPickerState.deckId.toLowerCase(),
+                    )?.id ?? ''))
+            : effectiveLinkAllLeader
+        }
+        onSelect={(playerId) => {
+          if (deckPickerState?.kind === 'join') {
+            setJoinTargetByDeck((prev) => ({
+              ...prev,
+              [deckPickerState.deckId]: playerId,
+            }));
+          } else {
+            setLinkAllLeaderId(playerId);
+          }
+        }}
+        onClose={() => setDeckPickerState(null)}
+        onChirp={(k) => triggerChirp(k)}
+      />
     </div>
   );
 };

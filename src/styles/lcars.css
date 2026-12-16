@@ -45,6 +45,9 @@
 
   /* Structural tokens */
   --lcars-gap: 6px;
+  --lcars-elbow-radius: 38px;
+  --lcars-bezel-pad: 6px;
+  --lcars-bezel-border: 2px;
   --lcars-focus-ring: #FFCC66;
   --lcars-glow-primary: rgba(255, 153, 102, 0.34);
   --lcars-glow-cyan: rgba(102, 204, 255, 0.42);
@@ -226,8 +229,8 @@
     justify-content: space-between;
     gap: 0.5rem;
     width: 100%;
-    min-height: 2.75rem;
-    padding: 0.45rem 0.75rem 0.45rem 0.65rem;
+    min-height: 2.5rem;
+    padding: 0.4rem 0.75rem 0.4rem 0.65rem;
     border: 1.5px solid transparent;
     border-radius: 0 9999px 9999px 0;
     background-color: var(--lcars-peach);
@@ -644,10 +647,10 @@
 
   @media (min-width: 768px) {
     [data-frame="on"] .lcars-bulkhead-outer {
-      padding-top: max(10px, env(safe-area-inset-top, 0px));
-      padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
-      padding-left: max(10px, env(safe-area-inset-left, 0px));
-      padding-right: max(10px, env(safe-area-inset-right, 0px));
+      padding-top: max(8px, env(safe-area-inset-top, 0px));
+      padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+      padding-left: max(8px, env(safe-area-inset-left, 0px));
+      padding-right: max(8px, env(safe-area-inset-right, 0px));
       background: radial-gradient(
         120% 90% at 50% 0%,
         #161C27 0%,
@@ -657,8 +660,21 @@
     }
 
     [data-frame="on"] .lcars-bulkhead-inner {
-      border-radius: 22px;
-      border: 1.5px solid #2A3446;
+      padding: var(--lcars-bezel-pad);
+      border: var(--lcars-bezel-border) solid #2A3446;
+      /* Concentric console bezel: outerRadius = innerRadius + bezelPadding + bezelBorder */
+      border-top-left-radius: calc(
+        var(--lcars-elbow-radius) + var(--lcars-bezel-pad) + var(--lcars-bezel-border)
+      );
+      border-bottom-left-radius: calc(
+        var(--lcars-elbow-radius) + var(--lcars-bezel-pad) + var(--lcars-bezel-border)
+      );
+      border-top-right-radius: calc(
+        16px + var(--lcars-bezel-pad) + var(--lcars-bezel-border)
+      );
+      border-bottom-right-radius: calc(
+        11px + var(--lcars-bezel-pad) + var(--lcars-bezel-border)
+      );
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.08),
         0 0 0 1px #000000,

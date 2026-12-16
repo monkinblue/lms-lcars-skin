@@ -177,7 +177,7 @@ export const EngineeringOpsView: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="lcars-badge lcars-badge-gold">47-05</span>
+              <span className="lcars-badge lcars-badge-gold">47-06</span>
               <h1 className="lcars-display text-lg font-bold uppercase tracking-[0.12em] text-[var(--lcars-gold)]">
                 ENGINEERING OPERATIONS &amp; DIRECT LCARS CLI
               </h1>
@@ -822,7 +822,7 @@ export const EngineeringOpsView: React.FC = () => {
       <ConfirmDialog
         open={confirmWipeOpen}
         title="WIPE ARCHIVE CACHE & FULL RESCAN?"
-        code="LCARS 47-05 // MAINFRAME REBUILD"
+        code="LCARS 47-06 // MAINFRAME REBUILD"
         description="This instructs Lyrion Music Server to erase its existing media index and perform a full archive scan from scratch. Large libraries may take several minutes."
         confirmLabel="INITIATE FULL WIPE"
         cancelLabel="ABORT"

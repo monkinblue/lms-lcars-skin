@@ -31,30 +31,6 @@ export interface LcarsScreensaverProps {
 
 const DISMISS_GRACE_MS = 450;
 const POINTER_MOVE_THRESHOLD_PX = 12;
-const DOCKED_HUD_AUTO_HIDE_MS = 5000;
-const DOCKED_STORAGE_KEY = 'lms-lcars-skin.screensaver-docked.v1';
-
-function loadDockedPref(): boolean {
-  try {
-    if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) {
-      return false;
-    }
-    return globalThis.localStorage.getItem(DOCKED_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function saveDockedPref(docked: boolean): void {
-  try {
-    if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) {
-      return;
-    }
-    globalThis.localStorage.setItem(DOCKED_STORAGE_KEY, docked ? '1' : '0');
-  } catch {
-    // Ignore storage errors
-  }
-}
 
 function formatShipClock(date: Date): string {
   const hh = String(date.getHours()).padStart(2, '0');
@@ -75,6 +51,8 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
     activeGroup,
     preferences,
     isDemoMode,
+    wallDocked,
+    setWallDocked,
     playbackControl,
     setVolume,
     setMute,
@@ -87,33 +65,13 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
   const sleep = useSleepCountdown(status?.sleepRemainingSec, status?.updatedAt);
 
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
-  const [docked, setDocked] = useState<boolean>(() => loadDockedPref());
-  const [hudVisible, setHudVisible] = useState<boolean>(false);
 
   const mountedAtRef = useRef<number>(performance.now());
   const pointerOriginRef = useRef<{ x: number; y: number } | null>(null);
   const dismissedRef = useRef<boolean>(false);
-  const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dockedRef = useRef<boolean>(docked);
-  dockedRef.current = docked;
-
-  const clearHudTimer = useCallback(() => {
-    if (hudTimerRef.current) {
-      clearTimeout(hudTimerRef.current);
-      hudTimerRef.current = null;
-    }
-  }, []);
-
-  const revealDockedHud = useCallback(() => {
-    setHudVisible(true);
-    clearHudTimer();
-    hudTimerRef.current = setTimeout(() => {
-      hudTimerRef.current = null;
-      setHudVisible(false);
-    }, DOCKED_HUD_AUTO_HIDE_MS);
-  }, [clearHudTimer]);
-
-  useEffect(() => clearHudTimer, [clearHudTimer]);
+  const undockedDuringSessionRef = useRef<boolean>(false);
+  const dockedRef = useRef<boolean>(wallDocked);
+  dockedRef.current = wallDocked;
 
   const dismissOnce = useCallback(
     (immediate = false) => {
@@ -138,11 +96,13 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
   useEffect(() => {
     mountedAtRef.current = performance.now();
     dismissedRef.current = false;
+    undockedDuringSessionRef.current = false;
     pointerOriginRef.current = null;
 
-    const handlePointerMove = (e: PointerEvent) => {
-      if (dockedRef.current) return;
-      if (performance.now() - mountedAtRef.current < DISMISS_GRACE_MS) return;
+    const handleMove = (e: PointerEvent | MouseEvent) => {
+      if (dockedRef.current || dismissedRef.current) return;
+      const bypassGrace = undockedDuringSessionRef.current;
+      if (!bypassGrace && performance.now() - mountedAtRef.current < DISMISS_GRACE_MS) return;
       const origin = pointerOriginRef.current;
       if (!origin) {
         pointerOriginRef.current = { x: e.clientX, y: e.clientY };
@@ -150,13 +110,13 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
       }
       const dist = Math.hypot(e.clientX - origin.x, e.clientY - origin.y);
       if (dist > POINTER_MOVE_THRESHOLD_PX) {
-        dismissOnce(false);
+        dismissOnce(bypassGrace);
       }
     };
 
     const handleWheel = () => {
       if (dockedRef.current) return;
-      dismissOnce(false);
+      dismissOnce(undockedDuringSessionRef.current);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -166,24 +126,26 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
         return;
       }
       if (dockedRef.current) {
-        revealDockedHud();
         return;
       }
-      if (performance.now() - mountedAtRef.current < DISMISS_GRACE_MS) return;
+      const bypassGrace = undockedDuringSessionRef.current;
+      if (!bypassGrace && performance.now() - mountedAtRef.current < DISMISS_GRACE_MS) return;
       e.preventDefault();
-      dismissOnce(false);
+      dismissOnce(bypassGrace);
     };
 
-    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointermove', handleMove, { passive: true });
+    window.addEventListener('mousemove', handleMove, { passive: true });
     window.addEventListener('wheel', handleWheel, { passive: true });
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('wheel', handleWheel);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [dismissOnce, revealDockedHud]);
+  }, [dismissOnce]);
 
   const stardate = useMemo(() => computeTngStardate(nowDate), [nowDate]);
   const shipTime = useMemo(() => formatShipClock(nowDate), [nowDate]);
@@ -236,18 +198,28 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
     return set;
   }, [syncGroups]);
 
-  const handleToggleDocked = (e: React.MouseEvent) => {
+  const handleToggleDocked = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     triggerChirp('confirm');
-    const next = !docked;
-    setDocked(next);
-    saveDockedPref(next);
-    if (next) {
-      revealDockedHud();
+    const next = !wallDocked;
+    dockedRef.current = next;
+    if (!next) {
+      // Undocking must NOT close the wall; establish a fresh pointer origin at the button
+      // so micro-jitter does not dismiss, while deliberate pointer/mouse movement > 12px does.
+      undockedDuringSessionRef.current = true;
+      if (e.clientX !== 0 || e.clientY !== 0) {
+        pointerOriginRef.current = { x: e.clientX, y: e.clientY };
+      } else {
+        const rect = e.currentTarget.getBoundingClientRect();
+        pointerOriginRef.current = {
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        };
+      }
     } else {
-      clearHudTimer();
-      setHudVisible(false);
+      pointerOriginRef.current = null;
     }
+    setWallDocked(next);
   };
 
   const handleSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -255,19 +227,17 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
     if ((e.target as HTMLElement | null)?.closest('button, input, [data-dock-control]')) {
       return;
     }
-    if (docked) {
-      revealDockedHud();
+    if (wallDocked) {
       return;
     }
     // Prevent touch ghost-clicks from falling through onto underlying console buttons
     if (e.pointerType === 'touch') {
       e.preventDefault();
     }
-    dismissOnce(false);
+    dismissOnce(undockedDuringSessionRef.current);
   };
 
   const handleDockedVolumeChange = (nextVal: number) => {
-    revealDockedHud();
     if (isSyncedGroup && activeGroup) {
       const unmuted = activeGroup.members.filter((m) => !m.muted);
       const targets = unmuted.length > 0 ? unmuted : activeGroup.members;
@@ -279,7 +249,6 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
   };
 
   const handleDockedMuteToggle = () => {
-    revealDockedHud();
     triggerChirp('tap');
     if (isSyncedGroup && activeGroup) {
       void setGroupMute(
@@ -324,7 +293,7 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
 
           <div className="flex min-w-0 flex-1 items-stretch gap-[6px]">
             <div className="lcars-display flex min-w-0 items-center truncate px-1.5 text-base leading-none tracking-[0.07em] text-[var(--lcars-gold)] sm:text-2xl">
-              {docked ? 'DOCKED WALL' : 'BRIDGE WALL'} // {activePlayer?.name ?? 'USS ENTERPRISE-D'}
+              {wallDocked ? 'DOCKED WALL' : 'BRIDGE WALL'} // {activePlayer?.name ?? 'USS ENTERPRISE-D'}
             </div>
             <div
               className="hidden min-w-[20px] flex-1 md:block"
@@ -359,25 +328,27 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
             <button
               type="button"
               data-dock-control="true"
-              aria-pressed={docked}
+              aria-pressed={wallDocked}
+              aria-label={wallDocked ? 'Docked Wall' : 'Dock Wall'}
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={handleToggleDocked}
               title={
-                docked
-                  ? 'Docked Wall Mode active (tap screen for transport HUD; click to return to ambient screensaver)'
-                  : 'Engage Docked Kiosk Wall Mode (keeps wall open & reveals transport controls on tap)'
+                wallDocked
+                  ? 'Docked Wall Mode active (transport controls pinned; click to return to ambient screensaver)'
+                  : 'Engage Docked Kiosk Wall Mode (keeps wall open with permanent transport controls)'
               }
               className="lcars-mono flex shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[11px] font-bold tracking-wider transition-opacity hover:opacity-90"
               style={{
-                backgroundColor: docked ? palette.gold : palette.periwinkle,
-                color: docked ? palette.ink : 'var(--lcars-ink-on-blue)',
+                backgroundColor: wallDocked ? palette.gold : palette.periwinkle,
+                color: wallDocked ? palette.ink : 'var(--lcars-ink-on-blue)',
               }}
             >
-              {docked ? (
+              {wallDocked ? (
                 <Lock className="h-3 w-3" aria-hidden="true" />
               ) : (
                 <Unlock className="h-3 w-3" aria-hidden="true" />
               )}
-              <span className="hidden sm:inline">{docked ? 'DOCKED WALL' : 'DOCK WALL'}</span>
+              <span className="hidden sm:inline">{wallDocked ? 'DOCKED WALL' : 'DOCK WALL'}</span>
             </button>
             <div
               className="lcars-mono hidden shrink-0 items-center px-3 text-xs font-bold sm:flex sm:text-sm"
@@ -414,7 +385,7 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
                     {mode === 'play'
                       ? 'SUBSPACE SIGNAL LOCKED'
                       : mode === 'pause'
-                        ? 'CARRIER PAUSED'
+                        ? 'CARRIER ON HOLD'
                         : 'STANDBY'}
                   </span>
                   {track?.year ? (
@@ -620,23 +591,21 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
         </div>
 
         {/* ====================================================================
-         * AUTO-HIDING DOCKED WALL KIOSK TRANSPORT & GAIN HUD STRIP
+         * PERMANENT DOCKED WALL TRANSPORT & GAIN BAR (Docked) OR AMBIENT TRIM (Undocked)
          * ==================================================================== */}
-        {docked && hudVisible && (
+        {wallDocked ? (
           <div
             data-dock-control="true"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              revealDockedHud();
-            }}
-            className="mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-[var(--lcars-gold)] bg-[#060912]/96 px-3 py-2 shadow-2xl"
+            role="toolbar"
+            aria-label="Docked Wall Playback Controls"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="mt-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-[var(--lcars-gold)] bg-[#060912]/96 px-3 py-2 shadow-2xl"
           >
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 aria-label="Previous track"
                 onClick={() => {
-                  revealDockedHud();
                   triggerChirp('tap');
                   void playbackControl('prev');
                 }}
@@ -646,9 +615,8 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
               </button>
               <button
                 type="button"
-                aria-label={mode === 'play' ? 'Pause playback' : 'Play'}
+                aria-label={mode === 'play' ? 'Hold playback' : 'Engage playback'}
                 onClick={() => {
-                  revealDockedHud();
                   triggerChirp(mode === 'play' ? 'tap' : 'engage');
                   void playbackControl('toggle');
                 }}
@@ -659,7 +627,7 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
                 {mode === 'play' ? (
                   <>
                     <Pause className="h-4 w-4" aria-hidden="true" />
-                    <span>PAUSE</span>
+                    <span>HOLD</span>
                   </>
                 ) : (
                   <>
@@ -672,7 +640,6 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
                 type="button"
                 aria-label="Next track"
                 onClick={() => {
-                  revealDockedHud();
                   triggerChirp('tap');
                   void playbackControl('next');
                 }}
@@ -725,95 +692,31 @@ const LcarsScreensaverActive: React.FC<{ onDismiss: (immediate?: boolean) => voi
               <span>EXIT WALL</span>
             </button>
           </div>
-        )}
-
-        {/* ====================================================================
-         * BOTTOM SWEEPING ELBOW + SCROLLABLE DECK-BY-DECK ACOUSTIC ROUTING STRIP
-         * ==================================================================== */}
-        <div className="mt-2.5 flex shrink-0 flex-col gap-1.5">
-          <div className="flex items-center gap-2">
+        ) : (
+          <div className="mt-2.5 flex h-6 min-w-0 shrink-0 items-center gap-[6px]">
             <span
-              className="lcars-display flex h-7 shrink-0 items-center rounded-l-full px-3 text-xs font-bold tracking-[0.07em]"
-              style={{
-                backgroundColor: palette.periwinkle,
-                color: 'var(--lcars-ink-on-blue)',
-              }}
-            >
-              DECK ROUTING
-            </span>
-            <div
-              role="region"
-              tabIndex={0}
-              aria-label="Deck acoustic routing strip"
-              data-dock-control="true"
-              className="lcars-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5"
-            >
-              {players.length === 0 ? (
-                <span className="lcars-mono text-xs text-[var(--lcars-text-muted)]">
-                  NO DECKS LINKED
-                </span>
-              ) : (
-                players.map((p) => {
-                  const isAct = p.id.toLowerCase() === activePlayerId?.toLowerCase();
-                  const isSync = syncedIds.has(p.id.toLowerCase());
-                  return (
-                    <div
-                      key={p.id}
-                      className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs"
-                      style={{
-                        backgroundColor: isAct ? palette.gold : '#070A12',
-                        borderColor: isAct
-                          ? palette.gold
-                          : isSync
-                            ? palette.cyan
-                            : 'var(--lcars-border)',
-                        color: isAct ? palette.ink : 'var(--lcars-text)',
-                      }}
-                    >
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor: isAct
-                            ? palette.ink
-                            : p.isPlaying
-                              ? palette.cyan
-                              : palette.peach,
-                        }}
-                      />
-                      <span className="lcars-display max-w-[120px] truncate text-xs font-bold">
-                        {p.name.split('//')[0]?.trim() || p.name}
-                      </span>
-                      <span className="lcars-mono text-[10px] font-semibold">
-                        {p.muted ? 'MUTE' : `${Math.round(p.volume)}%`}
-                      </span>
-                      {isSync && (
-                        <span
-                          className="lcars-mono rounded-full px-1.5 text-[9px] font-bold"
-                          style={{
-                            backgroundColor: isAct ? palette.ink : palette.cyan,
-                            color: isAct ? palette.gold : palette.ink,
-                          }}
-                        >
-                          SYNC
-                        </span>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            <span className="lcars-mono hidden shrink-0 text-[10px] tracking-wider text-[var(--lcars-text-muted)] md:inline">
-              {docked
-                ? 'TAP SCREEN FOR CONTROLS · ESC TO EXIT'
-                : 'MOVE POINTER, SCROLL, OR PRESS ANY KEY TO EXIT'}
+              className="h-full w-16 shrink-0 rounded-bl-[20px] sm:w-44"
+              style={{ backgroundColor: palette.periwinkle }}
+              aria-hidden="true"
+            />
+            <span
+              className="h-3 min-w-[12px] flex-1 rounded-full"
+              style={{ backgroundColor: palette.lavender, opacity: 0.6 }}
+              aria-hidden="true"
+            />
+            <span className="lcars-mono truncate px-1.5 text-[10px] tracking-[0.12em] text-[var(--lcars-text-muted)]">
+              <span className="sm:hidden">TAP TO EXIT</span>
+              <span className="hidden sm:inline">
+                MOVE POINTER, SCROLL, OR PRESS ANY KEY TO EXIT
+              </span>
             </span>
             <span
-              className="h-7 w-12 shrink-0 rounded-r-full"
+              className="h-full w-10 shrink-0 rounded-r-full sm:w-12"
               style={{ backgroundColor: palette.peach }}
               aria-hidden="true"
             />
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

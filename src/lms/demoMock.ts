@@ -733,6 +733,165 @@ function normId(id: string): string {
   return id.trim().toLowerCase();
 }
 
+const DEFAULT_DEMO_PLAYER_COUNT = 4;
+const MAX_DEMO_PLAYER_COUNT = 14;
+
+function getDemoPlayerCountOverride(search?: string): number {
+  const query =
+    search !== undefined
+      ? search
+      : typeof window !== 'undefined'
+        ? window.location.search
+        : '';
+  if (!query) return DEFAULT_DEMO_PLAYER_COUNT;
+  try {
+    const params = new URLSearchParams(query);
+    const raw = params.get('demoPlayers')?.trim();
+    if (!raw) return DEFAULT_DEMO_PLAYER_COUNT;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return DEFAULT_DEMO_PLAYER_COUNT;
+    return Math.min(MAX_DEMO_PLAYER_COUNT, Math.max(1, parsed));
+  } catch {
+    return DEFAULT_DEMO_PLAYER_COUNT;
+  }
+}
+
+interface ExtraDemoDeckSpec {
+  id: string;
+  name: string;
+  model: string;
+  modelName: string;
+  ip: string;
+  power: boolean;
+  mode: 'play' | 'pause' | 'stop';
+  volume: number;
+  firmware: string;
+  trackIds: string[];
+}
+
+const EXTRA_DEMO_DECKS: readonly ExtraDemoDeckSpec[] = [
+  {
+    id: '02:17:01:0d:00:05',
+    name: 'Sickbay // Deck 12',
+    model: 'squeezelite',
+    modelName: 'Squeezelite-JR',
+    ip: '10.17.1.12',
+    power: true,
+    mode: 'pause',
+    volume: 42,
+    firmware: '2.0.0-JR',
+    trackIds: ['trk-201', 'trk-202', 'trk-601'],
+  },
+  {
+    id: '02:17:01:0d:00:06',
+    name: 'Astrometrics Lab // Deck 08',
+    model: 'squeezelite',
+    modelName: 'piCorePlayer',
+    ip: '10.17.1.18',
+    power: true,
+    mode: 'play',
+    volume: 58,
+    firmware: '9.0.0-pCP',
+    trackIds: ['trk-601', 'trk-602', 'trk-603', 'trk-604'],
+  },
+  {
+    id: '02:17:01:0d:00:07',
+    name: 'Holodeck 3 // Deck 11',
+    model: 'squeezelite',
+    modelName: 'WiiM Pro',
+    ip: '10.17.1.24',
+    power: true,
+    mode: 'stop',
+    volume: 66,
+    firmware: '4.8.631',
+    trackIds: ['trk-401', 'trk-402', 'trk-403', 'trk-404'],
+  },
+  {
+    id: '02:17:01:0d:00:08',
+    name: 'Shuttlebay 2 // Deck 04',
+    model: 'squeezelite',
+    modelName: 'Squeezelite-JR',
+    ip: '10.17.1.28',
+    power: true,
+    mode: 'play',
+    volume: 54,
+    firmware: '2.0.0-JR',
+    trackIds: ['trk-501', 'trk-502', 'trk-503', 'trk-504'],
+  },
+  {
+    id: '02:17:01:0d:00:09',
+    name: 'Observation Lounge // Deck 01',
+    model: 'boom',
+    modelName: 'Squeezebox Boom',
+    ip: '10.17.1.30',
+    power: true,
+    mode: 'pause',
+    volume: 40,
+    firmware: '7.8.0-r16754',
+    trackIds: ['trk-301', 'trk-302', 'trk-303', 'trk-304'],
+  },
+  {
+    id: '02:17:01:0d:00:0a',
+    name: 'Battle Bridge // Deck 08',
+    model: 'squeezelite',
+    modelName: 'Squeezelite-JR',
+    ip: '10.17.1.32',
+    power: true,
+    mode: 'stop',
+    volume: 72,
+    firmware: '2.0.0-JR',
+    trackIds: ['trk-502', 'trk-103', 'trk-504'],
+  },
+  {
+    id: '02:17:01:0d:00:0b',
+    name: 'Torpedo Bay // Deck 38',
+    model: 'squeezelite',
+    modelName: 'piCorePlayer',
+    ip: '10.17.1.38',
+    power: true,
+    mode: 'stop',
+    volume: 60,
+    firmware: '9.0.0-pCP',
+    trackIds: ['trk-501', 'trk-502', 'trk-101'],
+  },
+  {
+    id: '02:17:01:0d:00:0c',
+    name: 'Warp Core 2 // Deck 36',
+    model: 'squeezelite',
+    modelName: 'WiiM Mini',
+    ip: '10.17.1.40',
+    power: true,
+    mode: 'play',
+    volume: 46,
+    firmware: '4.6.520',
+    trackIds: ['trk-602', 'trk-603', 'trk-604'],
+  },
+  {
+    id: '02:17:01:0d:00:0d',
+    name: 'Stellar Cartography // Deck 11',
+    model: 'squeezelite',
+    modelName: 'Squeezelite-JR',
+    ip: '10.17.1.42',
+    power: true,
+    mode: 'pause',
+    volume: 38,
+    firmware: '2.0.0-JR',
+    trackIds: ['trk-601', 'trk-203', 'trk-204'],
+  },
+  {
+    id: '02:17:01:0d:00:0e',
+    name: 'Transporter Room 3 // Deck 06',
+    model: 'baby',
+    modelName: 'Squeezebox Radio',
+    ip: '10.17.1.44',
+    power: false,
+    mode: 'stop',
+    volume: 44,
+    firmware: '7.8.0-r16754',
+    trackIds: ['trk-104', 'trk-304', 'trk-404'],
+  },
+];
+
 /**
  * Fully interactive offline USS Enterprise NCC-1701-D Simulation Core implementing `LmsApi`.
  * Activated ONLY when explicitly requested via `?demo=1` or user toggle; live same-origin
@@ -817,7 +976,11 @@ export class DemoLmsApi implements LmsApi {
   private rescanStartedAt: number | null = null;
   private rescanDurationMs = 9000;
 
-  constructor() {
+  constructor(options?: { playerCount?: number }) {
+    const requestedCount =
+      options?.playerCount !== undefined
+        ? Math.min(MAX_DEMO_PLAYER_COUNT, Math.max(1, Math.floor(options.playerCount)))
+        : getDemoPlayerCountOverride();
     const now = Date.now();
     const bridgeId = DEMO_INITIAL_PLAYER_ID;
     const tenForwardId = '02:17:01:0d:00:02';
@@ -848,117 +1011,170 @@ export class DemoLmsApi implements LmsApi {
       digitalVolumeControl: true,
     };
 
-    this.states.set(bridgeId, {
-      player: {
-        id: bridgeId,
-        name: 'Bridge Deck 01 // Main Viewer',
-        model: 'squeezelite',
-        modelName: 'Squeezelite-JR',
-        ip: '10.17.1.10',
-        connected: true,
-        power: true,
-        isPlaying: true,
-        mode: 'play',
-        volume: 64,
-        muted: false,
-        syncMaster: null,
-        syncSlaves: [tenForwardId],
-        canPowerOff: true,
-        firmware: '2.0.0-JR',
-      },
-      queue: bridgeQueue,
-      curIndex: 0,
-      time: 42,
-      shuffle: 0,
-      repeat: 2,
-      sleepUntilMs: null,
-      updatedAt: now,
-      audioPrefs: { ...defaultPrefs },
-    });
+    const baseStates: Array<[string, DemoPlayerState]> = [
+      [
+        bridgeId,
+        {
+          player: {
+            id: bridgeId,
+            name: 'Bridge Deck 01 // Main Viewer',
+            model: 'squeezelite',
+            modelName: 'Squeezelite-JR',
+            ip: '10.17.1.10',
+            connected: true,
+            power: true,
+            isPlaying: true,
+            mode: 'play',
+            volume: 64,
+            muted: false,
+            syncMaster: null,
+            syncSlaves: requestedCount >= 2 ? [tenForwardId] : [],
+            canPowerOff: true,
+            firmware: '2.0.0-JR',
+          },
+          queue: bridgeQueue,
+          curIndex: 0,
+          time: 42,
+          shuffle: 0,
+          repeat: 2,
+          sleepUntilMs: null,
+          updatedAt: now,
+          audioPrefs: { ...defaultPrefs },
+        },
+      ],
+      [
+        tenForwardId,
+        {
+          player: {
+            id: tenForwardId,
+            name: 'Ten Forward Lounge // Deck 10',
+            model: 'squeezelite',
+            modelName: 'WiiM Pro',
+            ip: '10.17.1.14',
+            connected: true,
+            power: true,
+            isPlaying: true,
+            mode: 'play',
+            volume: 48,
+            muted: false,
+            syncMaster: bridgeId,
+            syncSlaves: [],
+            canPowerOff: true,
+            firmware: '4.8.631',
+          },
+          queue: bridgeQueue.map((t) => ({ ...t })),
+          curIndex: 0,
+          time: 42,
+          shuffle: 0,
+          repeat: 2,
+          sleepUntilMs: null,
+          updatedAt: now,
+          audioPrefs: { ...defaultPrefs },
+        },
+      ],
+      [
+        readyRoomId,
+        {
+          player: {
+            id: readyRoomId,
+            name: 'Ready Room // Deck 01',
+            model: 'squeezelite',
+            modelName: 'piCorePlayer',
+            ip: '10.17.1.21',
+            connected: true,
+            power: true,
+            isPlaying: false,
+            mode: 'pause',
+            volume: 36,
+            muted: false,
+            syncMaster: null,
+            syncSlaves: [],
+            canPowerOff: true,
+            firmware: '9.0.0-pCP',
+          },
+          queue: readyRoomQueue,
+          curIndex: 0,
+          time: 84,
+          shuffle: 0,
+          repeat: 0,
+          sleepUntilMs: null,
+          updatedAt: now,
+          audioPrefs: { ...defaultPrefs },
+        },
+      ],
+      [
+        engineeringId,
+        {
+          player: {
+            id: engineeringId,
+            name: 'Main Engineering // Deck 36',
+            model: 'fab4',
+            modelName: 'Squeezebox Touch',
+            ip: '10.17.1.36',
+            connected: true,
+            power: false,
+            isPlaying: false,
+            mode: 'stop',
+            volume: 52,
+            muted: false,
+            syncMaster: null,
+            syncSlaves: [],
+            canPowerOff: true,
+            firmware: '7.8.0-r16754',
+          },
+          queue: engineeringQueue,
+          curIndex: 1,
+          time: 0,
+          shuffle: 1,
+          repeat: 0,
+          sleepUntilMs: null,
+          updatedAt: now,
+          audioPrefs: { ...defaultPrefs },
+        },
+      ],
+    ];
 
-    this.states.set(tenForwardId, {
-      player: {
-        id: tenForwardId,
-        name: 'Ten Forward Lounge // Deck 10',
-        model: 'squeezelite',
-        modelName: 'WiiM Pro',
-        ip: '10.17.1.14',
-        connected: true,
-        power: true,
-        isPlaying: true,
-        mode: 'play',
-        volume: 48,
-        muted: false,
-        syncMaster: bridgeId,
-        syncSlaves: [],
-        canPowerOff: true,
-        firmware: '4.8.631',
-      },
-      queue: bridgeQueue.map((t) => ({ ...t })),
-      curIndex: 0,
-      time: 42,
-      shuffle: 0,
-      repeat: 2,
-      sleepUntilMs: null,
-      updatedAt: now,
-      audioPrefs: { ...defaultPrefs },
-    });
+    for (const [id, st] of baseStates.slice(0, requestedCount)) {
+      this.states.set(id, st);
+    }
 
-    this.states.set(readyRoomId, {
-      player: {
-        id: readyRoomId,
-        name: 'Ready Room // Deck 01',
-        model: 'squeezelite',
-        modelName: 'piCorePlayer',
-        ip: '10.17.1.21',
-        connected: true,
-        power: true,
-        isPlaying: false,
-        mode: 'pause',
-        volume: 36,
-        muted: false,
-        syncMaster: null,
-        syncSlaves: [],
-        canPowerOff: true,
-        firmware: '9.0.0-pCP',
-      },
-      queue: readyRoomQueue,
-      curIndex: 0,
-      time: 84,
-      shuffle: 0,
-      repeat: 0,
-      sleepUntilMs: null,
-      updatedAt: now,
-      audioPrefs: { ...defaultPrefs },
-    });
-
-    this.states.set(engineeringId, {
-      player: {
-        id: engineeringId,
-        name: 'Main Engineering // Deck 36',
-        model: 'fab4',
-        modelName: 'Squeezebox Touch',
-        ip: '10.17.1.36',
-        connected: true,
-        power: false,
-        isPlaying: false,
-        mode: 'stop',
-        volume: 52,
-        muted: false,
-        syncMaster: null,
-        syncSlaves: [],
-        canPowerOff: true,
-        firmware: '7.8.0-r16754',
-      },
-      queue: engineeringQueue,
-      curIndex: 1,
-      time: 0,
-      shuffle: 1,
-      repeat: 0,
-      sleepUntilMs: null,
-      updatedAt: now,
-      audioPrefs: { ...defaultPrefs },
-    });
+    if (requestedCount > baseStates.length) {
+      const extraNeeded = requestedCount - baseStates.length;
+      for (const spec of EXTRA_DEMO_DECKS.slice(0, extraNeeded)) {
+        const extraQueue = reindexTracks(
+          spec.trackIds
+            .map((tid) => DEMO_TRACKS.find((t) => t.id === tid))
+            .filter((t): t is Track => Boolean(t)),
+        );
+        this.states.set(spec.id, {
+          player: {
+            id: spec.id,
+            name: spec.name,
+            model: spec.model,
+            modelName: spec.modelName,
+            ip: spec.ip,
+            connected: true,
+            power: spec.power,
+            isPlaying: spec.mode === 'play',
+            mode: spec.mode,
+            volume: spec.volume,
+            muted: false,
+            syncMaster: null,
+            syncSlaves: [],
+            canPowerOff: true,
+            firmware: spec.firmware,
+          },
+          queue: extraQueue,
+          curIndex: 0,
+          time: spec.mode === 'stop' ? 0 : 28,
+          shuffle: 0,
+          repeat: 0,
+          sleepUntilMs: null,
+          updatedAt: now,
+          audioPrefs: { ...defaultPrefs },
+        });
+      }
+    }
   }
 
   private getState(playerId: string): DemoPlayerState {
